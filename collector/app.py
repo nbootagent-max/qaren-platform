@@ -4,6 +4,7 @@ from urllib.parse import quote, urlparse
 from ipaddress import ip_address
 import socket
 import logging
+import time
 from pathlib import Path
 from contextlib import asynccontextmanager
 
@@ -11,6 +12,7 @@ from dotenv import load_dotenv
 import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
+from muwazin import normalize_barcode_result
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
 
@@ -108,6 +110,41 @@ def store_allows_collection(status: str):
     return status in {"draft", "active"}
 
 
+def fetch_muwazin_items(client, max_products=20):
+    token = os.getenv("MUWAZIN_API_KEY")
+    if not token:
+        raise ValueError("MUWAZIN_API_KEY غير مضبوط في ملف .env.collector.")
+    products = api_get(client, "products", {
+        "status": "eq.active", "barcode": "not.is.null",
+        "select": "id,name_ar,barcode,brand,model", "limit": str(max_products)
+    })
+    local_stores = api_get(client, "stores", {"select": "id,slug,status", "limit": "200"})
+    local_stores = [store for store in local_stores if store.get("status") in ("active", "draft")]
+    output = []
+    with httpx.Client(timeout=httpx.Timeout(20.0, connect=8.0), follow_redirects=False, trust_env=False) as provider:
+        for index, product in enumerate(products):
+            barcode = str(product.get("barcode") or "").strip()
+            if not barcode:
+                continue
+            response = provider.get(
+                f"https://api.muwazin.me/v1/barcodes/{quote(barcode, safe='')}",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            )
+            if response.status_code == 404:
+                api_patch(client, "store_products", {"product_id": f"eq.{product['id']}", "external_id": f"like.muwazin:{barcode}:*"}, {"status": "draft"})
+                continue
+            if response.status_code == 429:
+                retry_after = min(int(response.headers.get("Retry-After", "30")), 60)
+                raise ValueError(f"تجاوز حد طلبات Muwazin؛ أعد المحاولة بعد {retry_after} ثانية.")
+            response.raise_for_status()
+            # Hide this barcode's previous provider listings first; only fresh returned offers are reactivated.
+            api_patch(client, "store_products", {"product_id": f"eq.{product['id']}", "external_id": f"like.muwazin:{barcode}:*"}, {"status": "draft"})
+            output.extend(normalize_barcode_result(response.json(), local_stores, product))
+            if index < len(products) - 1:
+                time.sleep(2.1)
+    return output
+
+
 def collect_one(connector_id: str):
     with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=False) as client:
         rows = api_get(client, "store_connectors", {"id": f"eq.{connector_id}", "select": "*", "limit": "1"})
@@ -129,15 +166,20 @@ def collect_one(connector_id: str):
         job = api_post(client, "scraping_jobs", {"store_id": connector["store_id"], "connector_id": connector_id, "job_type": "price_sync", "status": "running", "started_at": datetime.now(timezone.utc).isoformat()})
         job_id = job[0]["id"]
         try:
-            feed_url = safe_feed_url(config.get("feed_url", ""))
-            response = client.get(feed_url, headers=request_headers)
-            response.raise_for_status()
-            data = response.json()
-            items = get_path(data, config.get("items_path", "products"))
-            if not isinstance(items, list):
-                raise ValueError("يجب أن يحتوي JSON على مصفوفة منتجات في المسار المحدد.")
-            mapping = config.get("field_mapping") or {}
+            if config.get("provider") == "muwazin":
+                items = fetch_muwazin_items(client, max_products=int(config.get("max_products_per_run", 20)))
+                mapping = {}
+            else:
+                feed_url = safe_feed_url(config.get("feed_url", ""))
+                response = client.get(feed_url, headers=request_headers)
+                response.raise_for_status()
+                data = response.json()
+                items = get_path(data, config.get("items_path", "products"))
+                if not isinstance(items, list):
+                    raise ValueError("يجب أن يحتوي JSON على مصفوفة منتجات في المسار المحدد.")
+                mapping = config.get("field_mapping") or {}
             seen = changed = errors = 0
+            synced_store_ids = set()
             for item in items:
                 try:
                     external_id = mapped(item, mapping, "external_id")
@@ -145,6 +187,7 @@ def collect_one(connector_id: str):
                     product_url = mapped(item, mapping, "product_url")
                     price = mapped(item, mapping, "price")
                     barcode = mapped(item, mapping, "barcode")
+                    item_store_id = mapped(item, mapping, "store_id") or connector["store_id"]
                     if not external_id or not title or not product_url or price is None:
                         raise ValueError("سجل المنتج ينقصه external_id أو title أو product_url أو price.")
                     price = float(price)
@@ -160,36 +203,38 @@ def collect_one(connector_id: str):
                     if product_rows:
                         product_id = product_rows[0]["id"]
                     else:
-                        existing_listing = api_get(client, "store_products", {"store_id": f"eq.{connector['store_id']}", "external_id": f"eq.{external_id}", "select": "product_id", "limit": "1"})
+                        existing_listing = api_get(client, "store_products", {"store_id": f"eq.{item_store_id}", "external_id": f"eq.{external_id}", "select": "product_id", "limit": "1"})
                         if existing_listing:
                             product_id = existing_listing[0]["product_id"]
                         else:
                             draft = api_post(client, "products", {"name_ar": str(title)[:250], "barcode": str(barcode) if barcode else None, "brand": mapped(item, mapping, "brand"), "model": mapped(item, mapping, "model"), "status": "draft", "normalized_name": str(title).strip().lower()})
                             product_id = draft[0]["id"]
+                    stale = mapped(item, mapping, "stale") is True
                     currency = mapped(item, mapping, "currency") or "SAR"
-                    availability = mapped(item, mapping, "availability") or "unknown"
+                    availability = "unknown" if stale else (mapped(item, mapping, "availability") or "unknown")
                     listing = api_post(client, "store_products", {
-                        "store_id": connector["store_id"], "product_id": product_id, "external_id": str(external_id),
+                        "store_id": item_store_id, "product_id": product_id, "external_id": str(external_id),
                         "title_at_store": str(title)[:250], "product_url": product_url, "image_url": mapped(item, mapping, "image_url"),
                         "currency": currency, "availability": str(availability), "is_verified_match": verified,
                         "match_method": "barcode" if verified else None, "match_confidence": 1 if verified else 0,
-                        "last_seen_at": datetime.now(timezone.utc).isoformat(), "last_price_at": datetime.now(timezone.utc).isoformat(),
-                        "status": "active" if verified else "draft"
+                        "last_seen_at": datetime.now(timezone.utc).isoformat(), "last_price_at": mapped(item, mapping, "observed_at") or datetime.now(timezone.utc).isoformat(),
+                        "status": "active" if verified and not stale else "draft"
                     }, prefer="resolution=merge-duplicates,return=representation", params={"on_conflict": "store_id,external_id"})
                     listing_id = listing[0]["id"]
                     latest = api_get(client, "price_history", {"store_product_id": f"eq.{listing_id}", "select": "price", "order": "observed_at.desc", "limit": "1"})
-                    if not latest or float(latest[0]["price"]) != price:
-                        api_post(client, "price_history", {"store_product_id": listing_id, "price": price, "currency": currency, "availability": str(availability), "observed_at": datetime.now(timezone.utc).isoformat()})
+                    if not stale and (not latest or float(latest[0]["price"]) != price):
+                        api_post(client, "price_history", {"store_product_id": listing_id, "price": price, "original_price": mapped(item, mapping, "original_price"), "currency": currency, "availability": str(availability), "observed_at": mapped(item, mapping, "observed_at") or datetime.now(timezone.utc).isoformat(), "source_reference": mapped(item, mapping, "source_reference")})
                         changed += 1
                     seen += 1
+                    synced_store_ids.add(item_store_id)
                 except Exception as item_error:
                     errors += 1
                     log_sync(client, job_id, connector["store_id"], "warning", "تم تجاوز سجل منتج غير صالح", {"error": str(item_error)[:500]})
             status = "succeeded" if errors == 0 else ("partial" if seen else "failed")
             api_patch(client, "scraping_jobs", {"id": f"eq.{job_id}"}, {"status": status, "products_seen": seen, "prices_changed": changed, "error_count": errors, "finished_at": datetime.now(timezone.utc).isoformat()})
             api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"last_attempt_at": datetime.now(timezone.utc).isoformat(), "last_success_at": datetime.now(timezone.utc).isoformat() if seen else connector.get("last_success_at"), "last_error": None if errors == 0 else f"{errors} invalid feed records"})
-            if seen:
-                api_patch(client, "stores", {"id": f"eq.{connector['store_id']}"}, {"last_successful_sync_at": datetime.now(timezone.utc).isoformat()})
+            for synced_store_id in synced_store_ids:
+                api_patch(client, "stores", {"id": f"eq.{synced_store_id}"}, {"last_successful_sync_at": datetime.now(timezone.utc).isoformat()})
             log_sync(client, job_id, connector["store_id"], "info", "انتهت مزامنة مصدر الأسعار", {"products_seen": seen, "prices_changed": changed, "errors": errors})
             return {"job_id": job_id, "products_seen": seen, "prices_changed": changed, "errors": errors, "status": status}
         except Exception as exc:

@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import type { Json } from "@/types/database";
 
 type Store = {
   id: string; name_ar: string; slug: string; website_url: string;
@@ -50,6 +51,7 @@ export function AdminDashboard() {
   const [connectorStore, setConnectorStore] = useState("");
   const [connectorKey, setConnectorKey] = useState("");
   const [accessMethod, setAccessMethod] = useState("official_api");
+  const [sourceProvider, setSourceProvider] = useState<"json_feed" | "muwazin">("json_feed");
   const [feedUrl, setFeedUrl] = useState("");
   const [itemsPath, setItemsPath] = useState("products");
   const [fieldMapping, setFieldMapping] = useState('{"external_id":"id","title":"name","product_url":"url","price":"price","barcode":"gtin","brand":"brand","model":"model","image_url":"image","currency":"currency","availability":"availability"}');
@@ -178,13 +180,24 @@ export function AdminDashboard() {
     event.preventDefault(); setBusy(true); setMessage("");
     try {
       const supabase = getSupabaseBrowserClient();
-      const parsedFeed = new URL(feedUrl);
-      if (parsedFeed.protocol !== "https:") throw new Error("يجب أن يكون رابط Feed آمناً باستخدام HTTPS.");
-      let mapping: Record<string, string>;
-      try { mapping = JSON.parse(fieldMapping) as Record<string, string>; } catch { throw new Error("صيغة ربط الحقول JSON غير صحيحة."); }
-      const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: accessMethod, status: "planned", min_interval_minutes: 360, max_interval_minutes: 1440, config: { feed_url: parsedFeed.toString(), items_path: itemsPath.trim() || "products", field_mapping: mapping } });
+      let config: Json;
+      let selectedAccessMethod = accessMethod;
+      let minInterval = 360;
+      if (sourceProvider === "muwazin") {
+        if (!connectorKey.trim()) throw new Error("أدخل مفتاحاً للموصل مثل muwazin_catalog.");
+        config = { provider: "muwazin", max_products_per_run: 20 };
+        selectedAccessMethod = "official_api";
+        minInterval = 1440;
+      } else {
+        const parsedFeed = new URL(feedUrl);
+        if (parsedFeed.protocol !== "https:") throw new Error("يجب أن يكون رابط Feed آمناً باستخدام HTTPS.");
+        let mapping: Record<string, string>;
+        try { mapping = JSON.parse(fieldMapping) as Record<string, string>; } catch { throw new Error("صيغة ربط الحقول JSON غير صحيحة."); }
+        config = { feed_url: parsedFeed.toString(), items_path: itemsPath.trim() || "products", field_mapping: mapping };
+      }
+      const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: selectedAccessMethod, status: "planned", min_interval_minutes: minInterval, max_interval_minutes: 1440, config });
       if (error) throw error;
-      setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setMessage("تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
+      setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setSourceProvider("json_feed"); setMessage(sourceProvider === "muwazin" ? "تم تسجيل موصل Muwazin بحالة مخطط. أضف MUWAZIN_API_KEY على الخادم واستخدم خطة مدفوعة قبل التشغيل التجاري، ثم فعّل الموصل." : "تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
       await loadDashboard();
     } catch (error) { setMessage(error instanceof Error ? error.message : "تعذرت إضافة الموصل."); }
     finally { setBusy(false); }
@@ -356,10 +369,17 @@ export function AdminDashboard() {
       <form className="store-form" onSubmit={addConnector}>
         <label>المتجر<select value={connectorStore} onChange={e=>setConnectorStore(e.target.value)} required><option value="">اختر متجراً</option>{stores.filter(s=>s.status!=="archived").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
         <label>مفتاح الموصل<input value={connectorKey} onChange={e=>setConnectorKey(e.target.value)} placeholder="مثال: store_official_api" required/></label>
-        <label>طريقة الوصول<select value={accessMethod} onChange={e=>setAccessMethod(e.target.value)}><option value="official_api">API رسمي</option><option value="merchant_feed">ملف Feed مصرح</option><option value="partner_api">واجهة شريك</option></select></label>
-        <label>رابط Feed (HTTPS)<input type="url" value={feedUrl} onChange={e=>setFeedUrl(e.target.value)} placeholder="https://merchant.example/api/products" required/></label>
-        <label>مسار مصفوفة المنتجات<input value={itemsPath} onChange={e=>setItemsPath(e.target.value)} placeholder="products أو data.items"/></label>
-        <label>ربط حقول JSON<textarea rows={4} value={fieldMapping} onChange={e=>setFieldMapping(e.target.value)} spellCheck={false}/></label>
+        <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
+        {sourceProvider === "muwazin" ? (
+          <p className="admin-footnote">هذا الموصل يبحث بالباركود ويحدّث كل متجر محلي يطابق رمز السلسلة في Muwazin (مثل panda وothaim). يتطلب MUWAZIN_API_KEY في ملف .env.collector. مفتاح التقييم مجاني للاختبار فقط؛ لا تستخدمه لتشغيل تجاري. الخطة المدفوعة هي التي تسمح بعرض الأسعار داخل تطبيق مقارنة.</p>
+        ) : (
+          <>
+            <label>طريقة الوصول<select value={accessMethod} onChange={e=>setAccessMethod(e.target.value)}><option value="official_api">API رسمي</option><option value="merchant_feed">ملف Feed مصرح</option><option value="affiliate_feed">Feed شريك/عمولة</option></select></label>
+            <label>رابط Feed (HTTPS)<input type="url" value={feedUrl} onChange={e=>setFeedUrl(e.target.value)} placeholder="https://merchant.example/api/products" required/></label>
+            <label>مسار مصفوفة المنتجات<input value={itemsPath} onChange={e=>setItemsPath(e.target.value)} placeholder="products أو data.items"/></label>
+            <label>ربط حقول JSON<textarea rows={4} value={fieldMapping} onChange={e=>setFieldMapping(e.target.value)} spellCheck={false}/></label>
+          </>
+        )}
         <button disabled={busy || !stores.some(s=>s.status!=="archived")}>تسجيل الموصل</button>
       </form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>المفتاح</th><th>المصدر</th><th>الحالة</th><th>الحد الأدنى</th><th>الحد الأقصى</th><th>إجراء</th></tr></thead><tbody>

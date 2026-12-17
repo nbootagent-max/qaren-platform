@@ -8,6 +8,7 @@ os.environ.setdefault("WORKER_TOKEN", "test-only-placeholder")
 
 from app import connector_is_due, get_path, mapped, safe_feed_url, store_allows_collection
 from discovery import DiscoveryHTMLParser, _product_offers, validate_public_https_url
+from muwazin import normalize_barcode_result
 
 
 class CollectorHelpersTest(unittest.TestCase):
