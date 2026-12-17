@@ -280,6 +280,10 @@ def crawl_store_catalog(store_url: str, config: dict) -> dict:
                     break
 
         product_urls = list(dict.fromkeys(product_urls))
+        if not product_urls:
+            raise ValueError("لم يعثر جامع قارن على روابط منتجات غذائية في خرائط الموقع المسموح بها.")
+        if len(product_urls) >= max_discovered:
+            raise ValueError("بلغت خرائط الموقع حد الاكتشاف الآمن؛ يلزم تقسيم المصدر إلى خرائط أصغر قبل إكمال الجرد.")
         page_urls = product_urls[offset:offset + max_pages]
         items_by_url: dict[str, dict] = {}
         for page_url in page_urls:
