@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import type { Json } from "@/types/database";
 
 type Store = {
   id: string; name_ar: string; slug: string; website_url: string;
@@ -179,7 +180,7 @@ export function AdminDashboard() {
     event.preventDefault(); setBusy(true); setMessage("");
     try {
       const supabase = getSupabaseBrowserClient();
-      let config: Record<string, string | number>;
+      let config: Json;
       let selectedAccessMethod = accessMethod;
       let minInterval = 360;
       if (sourceProvider === "muwazin") {
