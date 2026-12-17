@@ -46,11 +46,18 @@ def _normalize(value: object) -> str:
     text = re.sub(r"[^\w\s]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
+def _contains_term(value: str, term: str) -> bool:
+    # Arabic terms are matched as normalized substrings; English terms use
+    # word boundaries so e.g. "price" does not accidentally match "rice".
+    if re.search(r"[a-z]", term):
+        return re.search(r"(?<![a-z])" + re.escape(term) + r"(?![a-z])", value) is not None
+    return term in value
+
 def is_food_product(title: object, category: object = "") -> bool:
     """Return True only when food evidence exists and no non-food marker exists."""
     value = _normalize(f"{title or ''} {category or ''}")
     if not value:
         return False
-    if any(term in value for term in NON_FOOD_TERMS):
+    if any(_contains_term(value, term) for term in NON_FOOD_TERMS):
         return False
-    return any(term in value for term in FOOD_TERMS)
+    return any(_contains_term(value, term) for term in FOOD_TERMS)
