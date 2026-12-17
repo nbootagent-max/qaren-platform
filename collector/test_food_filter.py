@@ -19,6 +19,7 @@ class FoodFilterTests(unittest.TestCase):
 
     def test_rejects_unknown_products_by_default(self):
         self.assertFalse(is_food_product("Premium household item"))
+        self.assertFalse(is_food_product("Price tag holder"))
 
 
 if __name__ == "__main__":
