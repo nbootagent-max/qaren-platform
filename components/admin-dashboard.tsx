@@ -51,7 +51,7 @@ export function AdminDashboard() {
   const [connectorStore, setConnectorStore] = useState("");
   const [connectorKey, setConnectorKey] = useState("");
   const [accessMethod, setAccessMethod] = useState("official_api");
-  const [sourceProvider, setSourceProvider] = useState<"json_feed" | "muwazin" | "store_crawler">("json_feed");
+  const [sourceProvider, setSourceProvider] = useState<"json_feed" | "muwazin" | "store_crawler" | "store_catalog_crawler">("json_feed");
   const [searchTemplate, setSearchTemplate] = useState("/search?q={query}");
   const [productPatterns, setProductPatterns] = useState("/products/,/product/,/p/");
   const [feedUrl, setFeedUrl] = useState("");
@@ -190,6 +190,14 @@ export function AdminDashboard() {
         config = { provider: "muwazin", catalog_import: true, catalog_page_size: 200, max_products_per_run: 20 };
         selectedAccessMethod = "official_api";
         minInterval = 1440;
+      } else if (sourceProvider === "store_catalog_crawler") {
+        const store = stores.find(item => item.id === connectorStore);
+        if (!store?.website_url) throw new Error("المتجر المحدد لا يحتوي على رابط موقع.");
+        const parsedStore = new URL(store.website_url);
+        if (parsedStore.protocol !== "https:") throw new Error("جامع الصفحات يتطلب رابط متجر HTTPS.");
+        config = { provider: "store_catalog_crawler", store_url: parsedStore.origin, product_url_patterns: productPatterns.split(",").map(value => value.trim()).filter(Boolean), max_product_pages: 50, max_sitemaps: 10, max_discovered_pages: 20000, request_delay_seconds: 3, catalog_offset: 0 };
+        selectedAccessMethod = "merchant_feed";
+        minInterval = 720;
       } else if (sourceProvider === "store_crawler") {
         const store = stores.find(item => item.id === connectorStore);
         if (!store?.website_url) throw new Error("المتجر المحدد لا يحتوي على رابط موقع.");
@@ -208,7 +216,7 @@ export function AdminDashboard() {
       }
       const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: selectedAccessMethod, status: "planned", min_interval_minutes: minInterval, max_interval_minutes: 1440, config });
       if (error) throw error;
-      setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setSourceProvider("json_feed"); setMessage(sourceProvider === "muwazin" ? "تم تسجيل موصل Muwazin بحالة مخطط. أضف MUWAZIN_API_KEY على الخادم واستخدم خطة مدفوعة قبل التشغيل التجاري، ثم فعّل الموصل." : sourceProvider === "store_crawler" ? "تم تسجيل جامع صفحات المتجر بحالة مخطط. راجع شروط المتجر واختبر القالب قبل التفعيل." : "تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
+      setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setSourceProvider("json_feed"); setMessage(sourceProvider === "muwazin" ? "تم تسجيل موصل Muwazin بحالة مخطط. أضف MUWAZIN_API_KEY على الخادم واستخدم خطة مدفوعة قبل التشغيل التجاري، ثم فعّل الموصل."  : sourceProvider === "store_catalog_crawler" ? "تم تسجيل جامع الكتالوج الكامل بحالة مخطط. سيستورد روابط المنتجات من خرائط الموقع على دفعات بعد اجتياز فحص robots.txt." : sourceProvider === "store_crawler" ? "تم تسجيل جامع صفحات المتجر بحالة مخطط. راجع شروط المتجر واختبر القالب قبل التفعيل." : "تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
       await loadDashboard();
     } catch (error) { setMessage(error instanceof Error ? error.message : "تعذرت إضافة الموصل."); }
     finally { setBusy(false); }
@@ -380,9 +388,14 @@ export function AdminDashboard() {
       <form className="store-form" onSubmit={addConnector}>
         <label>المتجر<select value={connectorStore} onChange={e=>setConnectorStore(e.target.value)} required><option value="">اختر متجراً</option>{stores.filter(s=>s.status!=="archived").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
         <label>مفتاح الموصل<input value={connectorKey} onChange={e=>setConnectorKey(e.target.value)} placeholder="مثال: store_official_api" required/></label>
-        <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin" | "store_crawler";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="store_crawler">بحث وصفحات المتجر العامة</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
+        <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin" | "store_crawler" | "store_catalog_crawler";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="store_crawler">بحث وصفحات المتجر العامة</option><option value="store_catalog_crawler">جرد الكتالوج الكامل من Sitemap</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
         {sourceProvider === "muwazin" ? (
           <p className="admin-footnote">هذا الموصل يستورد أول صفحة حتى 200 منتج من كتالوج Muwazin، ثم يحدّث الباركودات ويغذي كل متجر محلي يطابق رمز السلسلة (مثل panda وothaim). يتطلب MUWAZIN_API_KEY في ملف .env.collector. مفتاح التقييم يسمح بـ200 منتج تصفح إجمالاً للاختبار فقط؛ التشغيل التجاري يتطلب خطة مدفوعة.</p>
+         ) : sourceProvider === "store_catalog_crawler" ? (
+          <>
+            <label>مسارات صفحات المنتج (افصل بينها بفواصل)<input value={productPatterns} onChange={e=>setProductPatterns(e.target.value)} placeholder="/products/,/product/,/p/"/></label>
+            <p className="admin-footnote">يجرد روابط المنتجات من خرائط Sitemap المعلنة في robots.txt، ويستورد حتى 50 صفحة في الدورة مع حفظ موضع الاستكمال. يقرأ صفحات المنتجات المسموح بها فقط، ويستبعد كل ما ليس غذائياً. يبقى الموصل مخططاً حتى التحقق من موافقة المتجر ونجاح فحص robots.txt.</p>
+          </>
         ) : sourceProvider === "store_crawler" ? (
           <>
             <label>قالب رابط البحث داخل المتجر<input value={searchTemplate} onChange={e=>setSearchTemplate(e.target.value)} placeholder="/search?q={query}" required/></label>
