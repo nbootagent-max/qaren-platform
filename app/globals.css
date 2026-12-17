@@ -38,3 +38,18 @@
 .admin-quiet{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}
 .admin-footnote{font-size:11px;color:var(--muted);padding:10px}
 @media(max-width:760px){.admin-shell{padding:18px}.admin-metrics{grid-template-columns:repeat(2,1fr)}.store-form{grid-template-columns:1fr}.admin-heading{align-items:flex-start}.admin-panel{padding:15px}.admin-top>div>span{display:none}}
+
+
+/* Customer account */
+.account-shell{min-height:100vh;background:#f5f8f5;padding:28px max(calc((100vw - 980px)/2),5%);color:var(--ink)}
+.account-auth{max-width:560px;margin:6vh auto;background:#fff;border:1px solid var(--line);border-radius:18px;padding:32px}
+.account-auth h1{font-size:30px;margin:8px 0}.account-auth>p{font-size:13px;color:var(--muted);line-height:1.8}
+.account-auth form{display:grid;gap:12px;margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
+.account-auth h2{font-size:16px;margin:0 0 4px}.account-auth label,.account-alert-form label{display:grid;gap:7px;font-size:12px;color:#5e6d64}
+.account-auth input,.account-alert-form input{border:1px solid var(--line);border-radius:9px;padding:12px;font:inherit}
+.account-auth form button,.account-alert-form button{border:0;background:var(--green);color:#fff;border-radius:9px;padding:12px;font:inherit;cursor:pointer}
+.account-auth .account-secondary{background:#fff;color:var(--green);border:1px solid var(--green)}
+.account-items{display:grid;gap:8px;margin-top:16px}.account-items article{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:12px;border:1px solid var(--line);border-radius:9px}
+.account-items article div{display:grid;gap:4px}.account-items small{font-size:11px;color:var(--muted)}.account-items>p{font-size:12px;color:var(--muted)}
+.account-alert-form{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end;margin-top:18px}
+@media(max-width:680px){.account-shell{padding:18px}.account-auth{padding:22px}.account-alert-form{grid-template-columns:1fr}}
