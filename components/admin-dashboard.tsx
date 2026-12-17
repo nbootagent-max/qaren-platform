@@ -14,7 +14,6 @@ type Job = {
 };
 
 export function AdminDashboard() {
-  const supabase = getSupabaseBrowserClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [userId, setUserId] = useState<string | null>(null);
@@ -29,6 +28,7 @@ export function AdminDashboard() {
   const [storeUrl, setStoreUrl] = useState("");
 
   const loadDashboard = useCallback(async () => {
+    const supabase = getSupabaseBrowserClient();
     const [storeResult, productResult, listingResult, connectorResult, jobResult] = await Promise.all([
       supabase.from("stores").select("id,name_ar,slug,website_url,status,currency,last_successful_sync_at").order("created_at", { ascending: false }),
       supabase.from("products").select("id", { count: "exact", head: true }),
@@ -41,12 +41,13 @@ export function AdminDashboard() {
     setStores((storeResult.data ?? []) as Store[]);
     setCounts({ products: productResult.count ?? 0, listings: listingResult.count ?? 0, connectors: connectorResult.count ?? 0 });
     setJobs((jobResult.data ?? []) as Job[]);
-  }, [supabase]);
+  }, []);
 
   useEffect(() => {
     let alive = true;
     async function checkAccess() {
       try {
+        const supabase = getSupabaseBrowserClient();
         const { data: { user } } = await supabase.auth.getUser();
         if (!alive) return;
         if (user) {
@@ -73,6 +74,7 @@ export function AdminDashboard() {
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setMessage("");
     try {
+      const supabase = getSupabaseBrowserClient();
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
       const { data: { user } } = await supabase.auth.getUser();
@@ -91,6 +93,7 @@ export function AdminDashboard() {
   async function addStore(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setMessage("");
     try {
+      const supabase = getSupabaseBrowserClient();
       const url = new URL(storeUrl);
       const slug = url.hostname.replace(/^www\\./, "").replace(/[^a-z0-9]+/gi, "-").toLowerCase();
       const { error } = await supabase.from("stores").insert({
@@ -104,6 +107,7 @@ export function AdminDashboard() {
   }
 
   async function toggleStore(store: Store) {
+    const supabase = getSupabaseBrowserClient();
     const next = store.status === "active" ? "archived" : "active";
     const { error } = await supabase.from("stores").update({ status: next }).eq("id", store.id);
     if (error) { setMessage(error.message); return; }
@@ -111,6 +115,7 @@ export function AdminDashboard() {
   }
 
   async function signOut() {
+    const supabase = getSupabaseBrowserClient();
     await supabase.auth.signOut(); setAuthorized(false); setUserId(null); setStores([]); setMessage("تم تسجيل الخروج.");
   }
 
