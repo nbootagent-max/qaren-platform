@@ -371,7 +371,7 @@ export function AdminDashboard() {
         <label>مفتاح الموصل<input value={connectorKey} onChange={e=>setConnectorKey(e.target.value)} placeholder="مثال: store_official_api" required/></label>
         <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
         {sourceProvider === "muwazin" ? (
-          <p className="admin-footnote">هذا الموصل يبحث بالباركود ويحدّث كل متجر محلي يطابق رمز السلسلة في Muwazin (مثل panda وothaim). يتطلب MUWAZIN_API_KEY في ملف .env.collector. مفتاح التقييم مجاني للاختبار فقط؛ لا تستخدمه لتشغيل تجاري. الخطة المدفوعة هي التي تسمح بعرض الأسعار داخل تطبيق مقارنة.</p>
+          <p className="admin-footnote">هذا الموصل يستورد أول صفحة حتى 200 منتج من كتالوج Muwazin، ثم يحدّث الباركودات ويغذي كل متجر محلي يطابق رمز السلسلة (مثل panda وothaim). يتطلب MUWAZIN_API_KEY في ملف .env.collector. مفتاح التقييم يسمح بـ200 منتج تصفح إجمالاً للاختبار فقط؛ التشغيل التجاري يتطلب خطة مدفوعة.</p>
         ) : (
           <>
             <label>طريقة الوصول<select value={accessMethod} onChange={e=>setAccessMethod(e.target.value)}><option value="official_api">API رسمي</option><option value="merchant_feed">ملف Feed مصرح</option><option value="affiliate_feed">Feed شريك/عمولة</option></select></label>
