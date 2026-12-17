@@ -1,12 +1,12 @@
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-only-placeholder")
 os.environ.setdefault("WORKER_TOKEN", "test-only-placeholder")
-os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 
-from app import get_path, mapped, safe_feed_url
+from app import connector_is_due, get_path, mapped, safe_feed_url
 
 
 class CollectorHelpersTest(unittest.TestCase):
@@ -26,6 +26,19 @@ class CollectorHelpersTest(unittest.TestCase):
     def test_rejects_localhost_feed(self):
         with self.assertRaises(ValueError):
             safe_feed_url("https://127.0.0.1/feed.json")
+
+    def test_connector_without_previous_run_is_due(self):
+        self.assertTrue(connector_is_due({"min_interval_minutes": 60}))
+
+    def test_connector_respects_minimum_interval(self):
+        now = datetime.now(timezone.utc)
+        item = {
+            "min_interval_minutes": 60,
+            "last_attempt_at": (now - timedelta(minutes=59)).isoformat(),
+        }
+        self.assertFalse(connector_is_due(item, now))
+        item["last_attempt_at"] = (now - timedelta(minutes=61)).isoformat()
+        self.assertTrue(connector_is_due(item, now))
 
 
 if __name__ == "__main__":
