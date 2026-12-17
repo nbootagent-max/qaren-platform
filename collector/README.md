@@ -1,18 +1,40 @@
 # Qaren Collector
 
-خدمة مستقلة لقراءة موجزات JSON المصرح بها، والتحقق من المنتجات، وتسجيل تاريخ الأسعار.
+خدمة مستقلة لقراءة موجزات JSON المصرح بها، والتحقق من المنتجات، وتسجيل تاريخ الأسعار. تعمل مباشرة على Windows دون Docker أو Redis.
 
 ## تشغيل Windows
-1. انسخ `.env.collector.example` إلى `.env.collector`.
-2. أدخل `SUPABASE_SERVICE_ROLE_KEY` و`WORKER_TOKEN` محلياً. لا ترفع الملف إلى Git.
-3. شغّل من جذر المستودع:
-   ```powershell
-   docker compose -f docker-compose.collector.yml up -d --build
-   ```
-4. فحص الصحة: `http://127.0.0.1:8088/health`.
+
+من PowerShell في مجلد المشروع:
+
+```powershell
+py -3.12 -m venv collector\.venv
+collector\.venv\Scripts\Activate.ps1
+py -m pip install -r collector\requirements.txt
+Copy-Item .env.collector.example .env.collector
+```
+
+افتح ملف `.env.collector` في جذر المشروع وأدخل `SUPABASE_SERVICE_ROLE_KEY` و`WORKER_TOKEN` محلياً. لا ترفع هذا الملف إلى Git.
+
+شغّل الخدمة من مجلد `collector`:
+
+```powershell
+cd collector
+py -m uvicorn app:app --host 127.0.0.1 --port 8088
+```
+
+اختبار الصحة: `http://127.0.0.1:8088/health`. يجب أن يعرض `scheduler_running: true`. اترك نافذة PowerShell مفتوحة أثناء التشغيل.
+
+## الجدولة والتشغيل اليدوي
+
+- المجدول المدمج يفحص الموصلات النشطة كل دقيقة، ويطبق `min_interval_minutes` لكل موصل.
+- لا تحتاج الخدمة إلى Redis أو Celery أو Docker.
+- طلب التشغيل اليدوي: `POST /collect/{connector_id}` مع ترويسة `X-Worker-Token`. تتم إضافته إلى مهام FastAPI الخلفية.
+- شغّل نسخة واحدة من الخدمة على المنفذ نفسه لتجنب تكرار المهام المجدولة.
 
 ## إعداد الموصل
-في لوحة الإدارة أضف الموصل، ثم عدّل `config` في سجل `store_connectors` عبر بيئة إدارية موثوقة لتحتوي:
+
+في لوحة الإدارة أضف المتجر والموصل، ثم اضبط `config` في سجل `store_connectors` عبر بيئة إدارية موثوقة:
+
 ```json
 {
   "feed_url": "https://merchant.example/api/products",
@@ -31,14 +53,16 @@
   }
 }
 ```
-يجب أن يكون المصدر HTTPS ومصرحاً به. يرسل العامل Bearer token اختيارياً من متغير بيئة باسم `CONNECTOR_<CONNECTOR_KEY>_TOKEN` بعد تحويل الأحرف إلى كبيرة واستبدال الرموز غير الأبجدية الرقمية بشرطة سفلية.
 
-بعد التحقق من الموجز، غيّر حالة الموصل إلى `active`. الجدولة الافتراضية كل 15 دقيقة، وتحترم `min_interval_minutes`.
+يجب أن يكون المصدر HTTPS ومصرحاً به. يمكن ضبط Bearer token اختياري من متغير بيئة باسم `CONNECTOR_<CONNECTOR_KEY>_TOKEN` بعد تحويل الأحرف إلى كبيرة واستبدال الرموز غير الأبجدية الرقمية بشرطة سفلية.
+
+بعد التحقق من الموجز، غيّر حالة الموصل إلى `active`.
 
 ## المطابقة والسلامة
+
 - تتم المطابقة التلقائية فقط عند وجود باركود فريد مطابق لمنتج نشط.
 - أي منتج غير معروف أو غير قابل للمطابقة يُسجل كمسودة، ولا يظهر في البحث العام.
 - لا يتم تجاوز تسجيل الدخول أو الحماية أو شروط المتاجر.
 - لا تضع مفاتيح API في جدول `config` أو في Git.
 - استخدم فقط feeds وواجهات APIs التي تملك إذناً صريحاً لاستخدامها.
-- راجع السجل `scraping_jobs` و`sync_logs` بعد كل مزامنة.
+- راجع `scraping_jobs` و`sync_logs` بعد كل مزامنة.
