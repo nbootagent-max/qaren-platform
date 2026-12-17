@@ -136,8 +136,12 @@ def collect_one(connector_id: str):
                     if product_rows:
                         product_id = product_rows[0]["id"]
                     else:
-                        draft = api_post(client, "products", {"name_ar": str(title)[:250], "barcode": str(barcode) if barcode else None, "brand": mapped(item, mapping, "brand"), "model": mapped(item, mapping, "model"), "status": "draft", "normalized_name": str(title).strip().lower()})
-                        product_id = draft[0]["id"]
+                        existing_listing = api_get(client, "store_products", {"store_id": f"eq.{connector['store_id']}", "external_id": f"eq.{external_id}", "select": "product_id", "limit": "1"})
+                        if existing_listing:
+                            product_id = existing_listing[0]["product_id"]
+                        else:
+                            draft = api_post(client, "products", {"name_ar": str(title)[:250], "barcode": str(barcode) if barcode else None, "brand": mapped(item, mapping, "brand"), "model": mapped(item, mapping, "model"), "status": "draft", "normalized_name": str(title).strip().lower()})
+                            product_id = draft[0]["id"]
                     currency = mapped(item, mapping, "currency") or "SAR"
                     availability = mapped(item, mapping, "availability") or "unknown"
                     listing = api_post(client, "store_products", {
