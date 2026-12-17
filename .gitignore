@@ -6,3 +6,10 @@ out
 .env.*.local
 .DS_Store
 *.log
+
+.env.collector
+
+__pycache__/
+*.py[cod]
+.venv/
+collector/.venv/

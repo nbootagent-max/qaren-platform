@@ -1,13 +1,13 @@
 import { createBrowserClient } from "@supabase/ssr";
-import type { Database } from "@/types/database";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
-let client: ReturnType<typeof createBrowserClient<Database>> | undefined;
+let client: SupabaseClient | undefined;
 
-export function getSupabaseBrowserClient() {
+export function getSupabaseBrowserClient(): SupabaseClient {
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
     throw new Error("Supabase environment variables are missing.");
   }
-  client ??= createBrowserClient<Database>(
+  client ??= createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
   );
