@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 type Product = { id: string; name_ar: string; brand: string | null; image_url: string | null };
-type Listing = { id: string; title_at_store: string; product_url: string; stores: { name_ar: string } | null };
+type Listing = { id: string; product_id: string; title_at_store: string; product_url: string; stores: { name_ar: string } | { name_ar: string }[] | null };
 type Price = { store_product_id: string; price: number; observed_at: string };
 
 export function ProductSearch() {
@@ -15,7 +15,7 @@ export function ProductSearch() {
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const value = term.trim();
+    const value = term.trim().replace(/[(),%]/g, " ");
     if (value.length < 2) { setError("اكتب حرفين على الأقل للبحث."); return; }
     setBusy(true); setError(""); setResults([]);
     try {
