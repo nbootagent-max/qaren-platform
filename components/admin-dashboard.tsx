@@ -51,7 +51,9 @@ export function AdminDashboard() {
   const [connectorStore, setConnectorStore] = useState("");
   const [connectorKey, setConnectorKey] = useState("");
   const [accessMethod, setAccessMethod] = useState("official_api");
-  const [sourceProvider, setSourceProvider] = useState<"json_feed" | "muwazin">("json_feed");
+  const [sourceProvider, setSourceProvider] = useState<"json_feed" | "muwazin" | "store_crawler">("json_feed");
+  const [searchTemplate, setSearchTemplate] = useState("/search?q={query}");
+  const [productPatterns, setProductPatterns] = useState("/products/,/product/,/p/");
   const [feedUrl, setFeedUrl] = useState("");
   const [itemsPath, setItemsPath] = useState("products");
   const [fieldMapping, setFieldMapping] = useState('{"external_id":"id","title":"name","product_url":"url","price":"price","barcode":"gtin","brand":"brand","model":"model","image_url":"image","currency":"currency","availability":"availability"}');
@@ -188,6 +190,15 @@ export function AdminDashboard() {
         config = { provider: "muwazin", catalog_import: true, catalog_page_size: 200, max_products_per_run: 20 };
         selectedAccessMethod = "official_api";
         minInterval = 1440;
+      } else if (sourceProvider === "store_crawler") {
+        const store = stores.find(item => item.id === connectorStore);
+        if (!store?.website_url) throw new Error("المتجر المحدد لا يحتوي على رابط موقع.");
+        const parsedStore = new URL(store.website_url);
+        if (parsedStore.protocol !== "https:") throw new Error("جامع الصفحات يتطلب رابط متجر HTTPS.");
+        if (!searchTemplate.includes("{query}") && !searchTemplate.includes("{barcode}")) throw new Error("قالب البحث يجب أن يحتوي {query} أو {barcode}.");
+        config = { provider: "store_crawler", store_url: parsedStore.origin, search_url_template: searchTemplate.trim(), product_url_patterns: productPatterns.split(",").map(value => value.trim()).filter(Boolean), max_search_queries: 10, max_product_pages: 30, request_delay_seconds: 3 };
+        selectedAccessMethod = "merchant_feed";
+        minInterval = 360;
       } else {
         const parsedFeed = new URL(feedUrl);
         if (parsedFeed.protocol !== "https:") throw new Error("يجب أن يكون رابط Feed آمناً باستخدام HTTPS.");
