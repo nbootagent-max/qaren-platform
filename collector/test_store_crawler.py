@@ -27,6 +27,18 @@ class StoreCrawlerTests(unittest.TestCase):
         links = _product_links(parser, "https://shop.example/search?q=a", "shop.example", [])
         self.assertEqual(links, ["https://shop.example/products/a"])
 
+    def test_ignores_external_product_offer_url(self):
+        parser = PageParser()
+        parser.feed("""
+        <script type="application/ld+json">
+        {"@type":"Product","name":"External","sku":"SKU-2",
+         "offers":{"@type":"Offer","price":"5.00","priceCurrency":"SAR",
+         "url":"https://other.example/products/item"}}
+        </script>
+        """)
+        items = _products(parser, "https://shop.example/products/item")
+        self.assertEqual(items, [])
+
 
 if __name__ == "__main__":
     unittest.main()
