@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 def normalize_barcode_result(data: dict, local_stores: list[dict], product: dict) -> list[dict]:
     root = data.get("product") if isinstance(data.get("product"), dict) else data
-    prices = root.get("prices", []) if isinstance(root, dict) else []
+    prices = (data.get("prices") or root.get("prices", [])) if isinstance(root, dict) else []
     if not isinstance(prices, list):
         return []
     stores_by_slug = {str(store.get("slug", "")).lower(): store for store in local_stores}
@@ -53,7 +53,7 @@ def normalize_barcode_result(data: dict, local_stores: list[dict], product: dict
             "availability": availability,
             "barcode": product.get("barcode"),
             "brand": root.get("brand") or product.get("brand"),
-            "model": product.get("model") or product.get("model"),
+            "model": root.get("model") or product.get("model"),
             "observed_at": scraped_at,
             "source_reference": f"muwazin:{retailer}",
             "match_confidence": 1.0,
