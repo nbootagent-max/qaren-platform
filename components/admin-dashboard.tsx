@@ -69,7 +69,7 @@ export function AdminDashboard() {
     }
     void checkAccess();
     return () => { alive = false; };
-  }, [supabase, loadDashboard]);
+  }, [loadDashboard]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setMessage("");
