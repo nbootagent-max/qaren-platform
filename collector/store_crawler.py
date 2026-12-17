@@ -143,6 +143,8 @@ def _products(parser: PageParser, page_url: str) -> list[dict]:
                     image = image.get("url")
                 product_url = offer.get("url") or node.get("url") or page_url
                 product_url = urljoin(page_url, str(product_url))
+                if urlparse(product_url).scheme != "https" or urlparse(product_url).hostname != urlparse(page_url).hostname:
+                    continue
                 found.append({
                     "external_id": str(node.get("sku") or node.get("productID") or node.get("gtin13") or node.get("gtin") or product_url)[:250],
                     "title": str(node.get("name") or "")[:250],
