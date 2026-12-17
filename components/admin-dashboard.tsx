@@ -8,6 +8,7 @@ type Store = {
   status: "active" | "draft" | "archived"; currency: string;
   last_successful_sync_at: string | null;
 };
+type Connector = { id: string; store_id: string; connector_key: string; access_method: string; status: "planned" | "active" | "paused" | "error"; min_interval_minutes: number; max_interval_minutes: number; stores: { name_ar: string } | null };
 type Job = {
   id: string; status: string; job_type: string; products_seen: number;
   prices_changed: number; error_count: number; created_at: string;
@@ -23,22 +24,28 @@ export function AdminDashboard() {
   const [message, setMessage] = useState("");
   const [stores, setStores] = useState<Store[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [connectors, setConnectors] = useState<Connector[]>([]);
+  const [connectorStore, setConnectorStore] = useState("");
+  const [connectorKey, setConnectorKey] = useState("");
+  const [accessMethod, setAccessMethod] = useState("official_api");
   const [counts, setCounts] = useState({ products: 0, listings: 0, connectors: 0 });
   const [storeName, setStoreName] = useState("");
   const [storeUrl, setStoreUrl] = useState("");
 
   const loadDashboard = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
-    const [storeResult, productResult, listingResult, connectorResult, jobResult] = await Promise.all([
+    const [storeResult, productResult, listingResult, connectorResult, connectorListResult, jobResult] = await Promise.all([
       supabase.from("stores").select("id,name_ar,slug,website_url,status,currency,last_successful_sync_at").order("created_at", { ascending: false }),
       supabase.from("products").select("id", { count: "exact", head: true }),
       supabase.from("store_products").select("id", { count: "exact", head: true }),
       supabase.from("store_connectors").select("id", { count: "exact", head: true }),
+      supabase.from("store_connectors").select("id,store_id,connector_key,access_method,status,min_interval_minutes,max_interval_minutes,stores(name_ar)").order("created_at", { ascending: false }),
       supabase.from("scraping_jobs").select("id,status,job_type,products_seen,prices_changed,error_count,created_at").order("created_at", { ascending: false }).limit(8),
     ]);
-    const failure = storeResult.error || productResult.error || listingResult.error || connectorResult.error || jobResult.error;
+    const failure = storeResult.error || productResult.error || listingResult.error || connectorResult.error || connectorListResult.error || jobResult.error;
     if (failure) throw failure;
     setStores((storeResult.data ?? []) as Store[]);
+    setConnectors((connectorListResult.data ?? []) as unknown as Connector[]);
     setCounts({ products: productResult.count ?? 0, listings: listingResult.count ?? 0, connectors: connectorResult.count ?? 0 });
     setJobs((jobResult.data ?? []) as Job[]);
   }, []);
@@ -106,6 +113,25 @@ export function AdminDashboard() {
     finally { setBusy(false); }
   }
 
+  async function addConnector(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setMessage("");
+    try {
+      const supabase = getSupabaseBrowserClient();
+      const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: accessMethod, status: "planned", min_interval_minutes: 360, max_interval_minutes: 1440, config: {} });
+      if (error) throw error;
+      setConnectorKey(""); setMessage("تم تسجيل الموصل بحالة مخطط فقط. لم يبدأ أي جمع للأسعار.");
+      await loadDashboard();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "تعذرت إضافة الموصل."); }
+    finally { setBusy(false); }
+  }
+
+  async function setConnectorStatus(connector: Connector, status: Connector["status"]) {
+    const supabase = getSupabaseBrowserClient();
+    const { error } = await supabase.from("store_connectors").update({ status }).eq("id", connector.id);
+    if (error) { setMessage(error.message); return; }
+    setConnectors(items => items.map(item => item.id === connector.id ? { ...item, status } : item));
+  }
+
   async function toggleStore(store: Store) {
     const supabase = getSupabaseBrowserClient();
     const next = store.status === "active" ? "archived" : "active";
@@ -141,6 +167,18 @@ export function AdminDashboard() {
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>الموقع</th><th>الحالة</th><th>آخر مزامنة ناجحة</th><th>إجراء</th></tr></thead><tbody>
         {stores.map(store=><tr key={store.id}><td>{store.name_ar}</td><td><a href={store.website_url} target="_blank" rel="noreferrer">{store.website_url}</a></td><td><span className={store.status==="active"?"status-active":"status-muted"}>{store.status==="active"?"نشط":"مؤرشف"}</span></td><td>{store.last_successful_sync_at ? new Date(store.last_successful_sync_at).toLocaleString("ar-SA") : "لم تتم المزامنة"}</td><td><button className="admin-quiet" onClick={()=>toggleStore(store)}>{store.status==="active"?"أرشفة":"تفعيل"}</button></td></tr>)}
         {!stores.length && <tr><td colSpan={5}>لا توجد متاجر مسجلة. أضف أول متجر من النموذج أعلاه.</td></tr>}
+      </tbody></table></div>
+    </section>
+    <section className="admin-panel"><div className="admin-panel-title"><div><h2>موصلات مصادر الأسعار</h2><p>سجّل نوع المصدر ومفتاح الموصل ومعدل التحديث. الموصل الجديد يبقى مخططاً حتى برمجة واختبار مصدره.</p></div></div>
+      <form className="store-form" onSubmit={addConnector}>
+        <label>المتجر<select value={connectorStore} onChange={e=>setConnectorStore(e.target.value)} required><option value="">اختر متجراً</option>{stores.filter(s=>s.status==="active").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
+        <label>مفتاح الموصل<input value={connectorKey} onChange={e=>setConnectorKey(e.target.value)} placeholder="مثال: store_official_api" required/></label>
+        <label>طريقة الوصول<select value={accessMethod} onChange={e=>setAccessMethod(e.target.value)}><option value="official_api">API رسمي</option><option value="merchant_feed">ملف Feed مصرح</option><option value="partner_api">واجهة شريك</option></select></label>
+        <button disabled={busy || !stores.some(s=>s.status==="active")}>تسجيل الموصل</button>
+      </form>
+      <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>المفتاح</th><th>المصدر</th><th>الحالة</th><th>الحد الأدنى</th><th>الحد الأقصى</th><th>إجراء</th></tr></thead><tbody>
+        {connectors.map(item=><tr key={item.id}><td>{item.stores?.name_ar??item.store_id}</td><td>{item.connector_key}</td><td>{item.access_method}</td><td>{item.status}</td><td>{item.min_interval_minutes} دقيقة</td><td>{item.max_interval_minutes} دقيقة</td><td><button className="admin-quiet" onClick={()=>setConnectorStatus(item,item.status==="paused"?"planned":"paused")}>{item.status==="paused"?"إلغاء الإيقاف":"إيقاف"}</button></td></tr>)}
+        {!connectors.length&&<tr><td colSpan={7}>لا توجد موصلات مسجلة بعد.</td></tr>}
       </tbody></table></div>
     </section>
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>آخر مهام التحديث</h2><p>سجل موجز للمهام المسجلة في قاعدة البيانات.</p></div></div>
