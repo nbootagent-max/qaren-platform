@@ -1,55 +1,85 @@
 # قارن | Qaren
 
-منصة عربية لمقارنة أسعار المنتجات بين المتاجر الإلكترونية. يحتوي المستودع على واجهة Next.js واتصال Supabase Publishable Key وسياسات RLS.
+منصة عربية لمقارنة أسعار المنتجات بين المتاجر الإلكترونية. تتكون من واجهة Next.js وقاعدة Supabase وخدمة جمع أسعار مستقلة.
 
 ## المتطلبات
+
+- Windows 10/11.
 - Node.js 20.9 أو أحدث.
+- Python 3.12.
 - مشروع Supabase مع مخطط قاعدة البيانات وسياسات RLS.
-- مفتاح Supabase Publishable فقط للواجهة. لا تضع Secret أو service_role في متغيرات NEXT_PUBLIC أو Git.
+- مفتاح Supabase Publishable للواجهة فقط. لا تضع Secret أو `service_role` في متغيرات `NEXT_PUBLIC_*` أو Git.
 
-## التشغيل المحلي على Windows
+## إعداد الواجهة على Windows
 
-### تشغيل التطوير
+من PowerShell في جذر المشروع:
+
 ```powershell
 npm install
 Copy-Item .env.example .env.local
-# أدخل Publishable Key في .env.local
+```
+
+تأكد من وجود `NEXT_PUBLIC_SUPABASE_URL` و`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` في `.env.local`، ثم شغّل:
+
+```powershell
 npm run dev
 ```
-افتح http://localhost:3000.
 
-### تشغيل الإنتاج عبر Docker
+افتح `http://localhost:3000`. لتشغيل الإنتاج محلياً استخدم `npm run build` ثم `npm run start`.
+
+## إعداد جامع الأسعار دون Docker
+
 ```powershell
-Copy-Item .env.docker.example .env
+py -3.12 -m venv collector\.venv
+collector\.venv\Scripts\Activate.ps1
+py -m pip install -r collector\requirements.txt
 Copy-Item .env.collector.example .env.collector
-# حدّث .env و .env.collector بالمفاتيح الصحيحة محلياً
-docker compose up -d --build
-docker compose ps
 ```
-الموقع يستمع محلياً على 127.0.0.1:3000، وخدمة صحة جامع الأسعار على 127.0.0.1:8088/health. لا ترفع ملفات .env إلى Git.
 
-إيقاف الخدمات:
+أدخل مفتاح Supabase السري وWorker Token في `.env.collector` محلياً فقط، ثم:
+
 ```powershell
-docker compose down
+cd collector
+py -m uvicorn app:app --host 127.0.0.1 --port 8088
 ```
+
+اختبار الصحة: `http://127.0.0.1:8088/health`. يعمل المجدول داخل الخدمة؛ لا تحتاج Redis أو Celery أو Docker. شغّل الخدمة بنسخة واحدة فقط.
+
+## Cloudflare Tunnel
+
+اضبط النفق الموجود بحيث يوجّه:
+- `qaren.mzaiabot.bid` إلى `http://localhost:3000`
+- `api-qaren.mzaiabot.bid` إلى `http://localhost:8088`
+
+يجب تشغيل تطبيق Next.js وخدمة Python على الجهاز قبل اختبار النطاقين. لا تغيّر نفق مشروع صفقات.
 
 ## متغيرات البيئة
-- `NEXT_PUBLIC_SUPABASE_URL`: رابط مشروع Supabase.
-- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: مفتاح Publishable؛ آمن للمتصفح مع سياسات RLS الصحيحة.
+
+- `NEXT_PUBLIC_SUPABASE_URL`: رابط Supabase للواجهة.
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: المفتاح العام Publishable.
+- `SUPABASE_URL`: رابط Supabase لخدمة Python.
+- `SUPABASE_SERVICE_ROLE_KEY`: مفتاح سري للخادم فقط داخل `.env.collector`.
+- `WORKER_TOKEN`: رمز عشوائي طويل لحماية تشغيل الموصل يدوياً.
+
+لا ترفع `.env.local` أو `.env.collector` إلى GitHub.
 
 ## حالة التنفيذ
+
 - [x] واجهة عربية أولية متجاوبة.
 - [x] بحث المنتجات والعروض والأسعار المسجلة مع تاريخ الرصد.
-- [x] لوحة إدارة أولية للمتاجر ومؤشرات الكتالوج وسجل المهام.
-- [x] التحقق من دور المدير وسياسات RLS لإدارة البيانات.
-- [x] حساب العميل وتسجيل الدخول وقائمة المتابعة وتنبيهات السعر المستهدف (الواجهة وقاعدة البيانات؛ إرسال التنبيه الآلي لم يُفعّل بعد).
-- [x] تسجيل المتاجر وموصلات المصادر من لوحة الإدارة (بحالة مخطط فقط).\n- [x] إضافة خدمة جمع أسعار مستقلة بمهام Celery وRedis وموصل JSON Feed تجريبي قابل للتهيئة.\n- [ ] تهيئة مصادر فعلية مصرح بها واختبارها مع بيانات المتاجر.
-- [x] Docker Compose لخدمة الجمع وRedis وواجهة الصحة على منفذ محلي.
-- [ ] إعداد Cloudflare Tunnel مستقل باسم qaren دون تعديل نفق صفقات.
-- [ ] النشر واختبارات قبول شاملة.\n- [x] صفحة تفاصيل المنتج وعروض المتاجر وسجل الأسعار المرصود.
+- [x] لوحة إدارة أولية للمتاجر والموصلات وسجل المهام.
+- [x] حساب العميل وقائمة المتابعة وتنبيهات السعر المستهدف (التخزين متاح؛ إرسال التنبيه الآلي لم يُفعّل بعد).
+- [x] خدمة جمع أسعار JSON Feed مع مطابقة باركود فقط.
+- [x] تشغيل خدمة الجمع مباشرة على Windows دون Docker أو Redis.
+- [ ] إعداد أول حساب مدير موثوق.
+- [ ] تهيئة مصادر فعلية مصرح بها واختبارها.
+- [ ] تفعيل إرسال تنبيهات الأسعار.
+- [ ] اختبارات قبول شاملة وتشغيل Cloudflare Tunnel على جهاز Windows.
 
 ## إعداد المدير
-راجع [دليل إعداد حساب المدير](docs/ADMIN_SETUP.md) لإنشاء أول حساب مدير بأمان.
+
+راجع [دليل إعداد حساب المدير](docs/ADMIN_SETUP.md).
 
 ## سياسة مصادر الأسعار
+
 لا يتم تجاوز وسائل الحماية أو شروط المتاجر. تضاف الموصلات فقط عند توفر API رسمي أو موجز بيانات أو إذن واضح لجمع البيانات. لا تعرض أي نتيجة على أنها سعر حالي ما لم تتوفر لها قراءة حديثة موثقة. لا توجد أسعار تجريبية ضمن بيانات الإنتاج.
