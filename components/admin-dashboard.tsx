@@ -178,6 +178,8 @@ export function AdminDashboard() {
         <label>المتجر<select value={connectorStore} onChange={e=>setConnectorStore(e.target.value)} required><option value="">اختر متجراً</option>{stores.filter(s=>s.status==="active").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
         <label>مفتاح الموصل<input value={connectorKey} onChange={e=>setConnectorKey(e.target.value)} placeholder="مثال: store_official_api" required/></label>
         <label>طريقة الوصول<select value={accessMethod} onChange={e=>setAccessMethod(e.target.value)}><option value="official_api">API رسمي</option><option value="merchant_feed">ملف Feed مصرح</option><option value="partner_api">واجهة شريك</option></select></label>
+        <label>رابط Feed (HTTPS)<input type="url" value={feedUrl} onChange={e=>setFeedUrl(e.target.value)} placeholder="https://merchant.example/api/products" required/></label>
+        <label>مسار مصفوفة المنتجات<input value={itemsPath} onChange={e=>setItemsPath(e.target.value)} placeholder="products أو data.items"/></label>
         <button disabled={busy || !stores.some(s=>s.status==="active")}>تسجيل الموصل</button>
       </form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>المفتاح</th><th>المصدر</th><th>الحالة</th><th>الحد الأدنى</th><th>الحد الأقصى</th><th>إجراء</th></tr></thead><tbody>
