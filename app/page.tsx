@@ -14,7 +14,7 @@ const categories = [
 export default function HomePage() {
   return (
     <main>
-      <header className="topbar"><a className="brand" href="/">قارن<span>.</span></a><nav><a href="#categories">التصنيفات</a><a href="#how">كيف يعمل؟</a><a href="#about">عن قارن</a></nav><a className="login" href="#search">ابدأ المقارنة</a></header>
+      <header className="topbar"><a className="brand" href="/">قارن<span>.</span></a><nav><a href="#categories">التصنيفات</a><a href="#how">كيف يعمل؟</a><a href="#about">عن قارن</a></nav><a className="login" href="/account">حسابي</a></header>
       <section className="hero">
         <div className="hero-copy">
           <div className="eyebrow"><span/> التسوق الأذكى يبدأ من هنا</div>
