@@ -15,6 +15,23 @@ class StoreCrawlerTests(unittest.TestCase):
         self.assertTrue(parser.can_fetch("QarenPriceCollector", "https://shop.example/products/milk"))
         self.assertFalse(parser.can_fetch("QarenPriceCollector", "https://shop.example/private/item"))
 
+
+    def test_sitemap_entries_reads_urlset(self):
+        from store_crawler import _sitemap_entries
+        is_index, urls = _sitemap_entries("""<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <url><loc>https://shop.example/products/rice</loc></url>
+        </urlset>""")
+        self.assertFalse(is_index)
+        self.assertEqual(urls, ["https://shop.example/products/rice"])
+
+    def test_sitemap_entries_reads_sitemap_index(self):
+        from store_crawler import _sitemap_entries
+        is_index, urls = _sitemap_entries("""<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <sitemap><loc>https://shop.example/sitemap-products.xml</loc></sitemap>
+        </sitemapindex>""")
+        self.assertTrue(is_index)
+        self.assertEqual(urls, ["https://shop.example/sitemap-products.xml"])
+
     def test_extracts_product_offer_jsonld(self):
         parser = PageParser()
         parser.feed("""
