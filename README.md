@@ -8,16 +8,30 @@
 - مفتاح Supabase Publishable فقط للواجهة. لا تضع Secret أو service_role في متغيرات NEXT_PUBLIC أو Git.
 
 ## التشغيل المحلي على Windows
+
+### تشغيل التطوير
 ```powershell
 npm install
 Copy-Item .env.example .env.local
-```
-
-أضف رابط المشروع ومفتاح Publishable في `.env.local` ثم:
-```powershell
+# أدخل Publishable Key في .env.local
 npm run dev
 ```
 افتح http://localhost:3000.
+
+### تشغيل الإنتاج عبر Docker
+```powershell
+Copy-Item .env.docker.example .env
+Copy-Item .env.collector.example .env.collector
+# حدّث .env و .env.collector بالمفاتيح الصحيحة محلياً
+docker compose up -d --build
+docker compose ps
+```
+الموقع يستمع محلياً على 127.0.0.1:3000، وخدمة صحة جامع الأسعار على 127.0.0.1:8088/health. لا ترفع ملفات .env إلى Git.
+
+إيقاف الخدمات:
+```powershell
+docker compose down
+```
 
 ## متغيرات البيئة
 - `NEXT_PUBLIC_SUPABASE_URL`: رابط مشروع Supabase.
