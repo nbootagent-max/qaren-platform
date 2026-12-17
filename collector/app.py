@@ -206,19 +206,20 @@ def collect_one(connector_id: str):
                         else:
                             draft = api_post(client, "products", {"name_ar": str(title)[:250], "barcode": str(barcode) if barcode else None, "brand": mapped(item, mapping, "brand"), "model": mapped(item, mapping, "model"), "status": "draft", "normalized_name": str(title).strip().lower()})
                             product_id = draft[0]["id"]
+                    stale = mapped(item, mapping, "stale") is True
                     currency = mapped(item, mapping, "currency") or "SAR"
-                    availability = mapped(item, mapping, "availability") or "unknown"
+                    availability = "unknown" if stale else (mapped(item, mapping, "availability") or "unknown")
                     listing = api_post(client, "store_products", {
                         "store_id": item_store_id, "product_id": product_id, "external_id": str(external_id),
                         "title_at_store": str(title)[:250], "product_url": product_url, "image_url": mapped(item, mapping, "image_url"),
                         "currency": currency, "availability": str(availability), "is_verified_match": verified,
                         "match_method": "barcode" if verified else None, "match_confidence": 1 if verified else 0,
                         "last_seen_at": datetime.now(timezone.utc).isoformat(), "last_price_at": mapped(item, mapping, "observed_at") or datetime.now(timezone.utc).isoformat(),
-                        "status": "active" if verified else "draft"
+                        "status": "active" if verified and not stale else "draft"
                     }, prefer="resolution=merge-duplicates,return=representation", params={"on_conflict": "store_id,external_id"})
                     listing_id = listing[0]["id"]
                     latest = api_get(client, "price_history", {"store_product_id": f"eq.{listing_id}", "select": "price", "order": "observed_at.desc", "limit": "1"})
-                    if not latest or float(latest[0]["price"]) != price:
+                    if not stale and (not latest or float(latest[0]["price"]) != price):
                         api_post(client, "price_history", {"store_product_id": listing_id, "price": price, "original_price": mapped(item, mapping, "original_price"), "currency": currency, "availability": str(availability), "observed_at": mapped(item, mapping, "observed_at") or datetime.now(timezone.utc).isoformat(), "source_reference": mapped(item, mapping, "source_reference")})
                         changed += 1
                     seen += 1
