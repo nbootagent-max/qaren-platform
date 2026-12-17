@@ -28,6 +28,8 @@ export function AdminDashboard() {
   const [connectorStore, setConnectorStore] = useState("");
   const [connectorKey, setConnectorKey] = useState("");
   const [accessMethod, setAccessMethod] = useState("official_api");
+  const [feedUrl, setFeedUrl] = useState("");
+  const [itemsPath, setItemsPath] = useState("products");
   const [counts, setCounts] = useState({ products: 0, listings: 0, connectors: 0 });
   const [storeName, setStoreName] = useState("");
   const [storeUrl, setStoreUrl] = useState("");
@@ -117,9 +119,11 @@ export function AdminDashboard() {
     event.preventDefault(); setBusy(true); setMessage("");
     try {
       const supabase = getSupabaseBrowserClient();
-      const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: accessMethod, status: "planned", min_interval_minutes: 360, max_interval_minutes: 1440, config: {} });
+      const parsedFeed = new URL(feedUrl);
+      if (parsedFeed.protocol !== "https:") throw new Error("يجب أن يكون رابط Feed آمناً باستخدام HTTPS.");
+      const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: accessMethod, status: "planned", min_interval_minutes: 360, max_interval_minutes: 1440, config: { feed_url: parsedFeed.toString(), items_path: itemsPath.trim() || "products" } });
       if (error) throw error;
-      setConnectorKey(""); setMessage("تم تسجيل الموصل بحالة مخطط فقط. لم يبدأ أي جمع للأسعار.");
+      setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setMessage("تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
       await loadDashboard();
     } catch (error) { setMessage(error instanceof Error ? error.message : "تعذرت إضافة الموصل."); }
     finally { setBusy(false); }
@@ -177,7 +181,7 @@ export function AdminDashboard() {
         <button disabled={busy || !stores.some(s=>s.status==="active")}>تسجيل الموصل</button>
       </form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>المفتاح</th><th>المصدر</th><th>الحالة</th><th>الحد الأدنى</th><th>الحد الأقصى</th><th>إجراء</th></tr></thead><tbody>
-        {connectors.map(item=><tr key={item.id}><td>{item.stores?.name_ar??item.store_id}</td><td>{item.connector_key}</td><td>{item.access_method}</td><td>{item.status}</td><td>{item.min_interval_minutes} دقيقة</td><td>{item.max_interval_minutes} دقيقة</td><td><button className="admin-quiet" onClick={()=>setConnectorStatus(item,item.status==="paused"?"planned":"paused")}>{item.status==="paused"?"إلغاء الإيقاف":"إيقاف"}</button></td></tr>)}
+        {connectors.map(item=><tr key={item.id}><td>{item.stores?.name_ar??item.store_id}</td><td>{item.connector_key}</td><td>{item.access_method}</td><td>{item.status}</td><td>{item.min_interval_minutes} دقيقة</td><td>{item.max_interval_minutes} دقيقة</td><td><button className="admin-quiet" onClick={()=>setConnectorStatus(item,item.status==="active"?"paused":"active")}>{item.status==="active"?"إيقاف":item.status==="paused"?"استئناف":"تفعيل"}</button></td></tr>)}
         {!connectors.length&&<tr><td colSpan={7}>لا توجد موصلات مسجلة بعد.</td></tr>}
       </tbody></table></div>
     </section>
