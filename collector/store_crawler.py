@@ -96,6 +96,15 @@ def _read(client: httpx.Client, url: str, host: str) -> tuple[int, str, str]:
         return response.status_code, b"".join(chunks).decode(response.encoding or "utf-8", errors="replace"), response.headers.get("content-type", "")
 
 
+def _robots_parser(status: int, robots_text: str) -> RobotFileParser:
+    """Fail closed unless a readable, non-empty robots.txt was returned."""
+    if status != 200 or not robots_text.strip():
+        raise ValueError("robots.txt غير متاح أو فارغ.")
+    parser = RobotFileParser()
+    parser.parse(robots_text.splitlines())
+    return parser
+
+
 def _nodes(value):
     if isinstance(value, list):
         for item in value:
@@ -222,9 +231,8 @@ def crawl_store_products(store_url: str, config: dict, products: list[dict]) -> 
     with httpx.Client(timeout=httpx.Timeout(18.0, connect=6.0), follow_redirects=False, trust_env=False) as client:
         try:
             status, robots_text, _ = _read(client, robots_url, host)
-            if status != 200 or not robots_text.strip():
-                raise ValueError("robots.txt غير متاح أو فارغ.")
-            parser.parse(robots_text.splitlines())
+            parser = _robots_parser(status, robots_text)
+            parser.set_url(robots_url)
         except PermissionError:
             raise
         except Exception as exc:
