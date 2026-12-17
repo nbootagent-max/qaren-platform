@@ -103,6 +103,11 @@ def mapped(item, mapping, field):
 def log_sync(client, job_id, store_id, level, message, details=None):
     api_post(client, "sync_logs", {"job_id": job_id, "store_id": store_id, "level": level, "message": message, "details": details or {}})
 
+def store_allows_collection(status: str):
+    """Draft stores may sync privately before being activated for public display."""
+    return status in {"draft", "active"}
+
+
 def collect_one(connector_id: str):
     with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=False) as client:
         rows = api_get(client, "store_connectors", {"id": f"eq.{connector_id}", "select": "*", "limit": "1"})
@@ -112,8 +117,8 @@ def collect_one(connector_id: str):
         if connector["status"] != "active":
             return {"skipped": True, "reason": "connector_not_active"}
         store_rows = api_get(client, "stores", {"id": f"eq.{connector['store_id']}", "select": "id,name_ar,status", "limit": "1"})
-        if not store_rows or store_rows[0]["status"] != "active":
-            raise ValueError("المتجر غير نشط أو غير موجود.")
+        if not store_rows or not store_allows_collection(store_rows[0]["status"]):
+            raise ValueError("المتجر مؤرشف أو غير موجود.")
         config = connector.get("config") or {}
         api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"last_attempt_at": datetime.now(timezone.utc).isoformat()})
         secret_name = "CONNECTOR_" + "".join(ch if ch.isalnum() else "_" for ch in connector["connector_key"].upper()) + "_TOKEN"
