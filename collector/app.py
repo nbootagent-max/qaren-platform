@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
-from muwazin import normalize_barcode_result
+from muwazin import extract_browse_products, normalize_barcode_result
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
 
@@ -110,36 +110,123 @@ def store_allows_collection(status: str):
     return status in {"draft", "active"}
 
 
-def fetch_muwazin_items(client, max_products=20):
+def get_or_create_muwazin_product(client, provider_product):
+    barcode = str(provider_product.get("barcode") or "").strip()
+    if not barcode:
+        return None
+    existing = api_get(client, "products", {"barcode": f"eq.{barcode}", "select": "id,name_ar,barcode,brand,model,status", "limit": "2"})
+    if len(existing) > 1:
+        log.warning("Duplicate local barcode skipped: %s", barcode)
+        return None
+    if existing:
+        return existing[0]
+    name = provider_product.get("name") or {}
+    name_ar = name.get("ar") if isinstance(name, dict) else str(name or "")
+    name_en = name.get("en") if isinstance(name, dict) else None
+    name_ar = name_ar or name_en
+    if not name_ar:
+        return None
+    try:
+        confidence = float(provider_product.get("matchConfidence") or 0)
+    except (TypeError, ValueError):
+        confidence = 0
+    price_basis = provider_product.get("priceBasis") or "item"
+    status = "active" if confidence >= 0.95 and price_basis == "item" else "draft"
+    attributes = {
+        "source": "muwazin",
+        "provider_product_id": provider_product.get("id"),
+        "size": provider_product.get("size"),
+        "price_basis": price_basis,
+        "match_confidence": confidence,
+        "category": provider_product.get("category"),
+    }
+    created = api_post(client, "products", {
+        "name_ar": str(name_ar)[:250],
+        "name_en": str(name_en)[:250] if name_en else None,
+        "barcode": barcode,
+        "brand": provider_product.get("brand"),
+        "image_url": provider_product.get("image"),
+        "normalized_name": str(name_ar).strip().lower(),
+        "attributes": attributes,
+        "status": status,
+    })
+    return created[0]
+
+
+def hide_muwazin_listings(client, product_id, barcode):
+    api_patch(client, "store_products", {
+        "product_id": f"eq.{product_id}",
+        "external_id": f"like.muwazin:{barcode}:*",
+    }, {"status": "draft"})
+
+
+def fetch_muwazin_items(client, connector, max_products=20):
     token = os.getenv("MUWAZIN_API_KEY")
     if not token:
         raise ValueError("MUWAZIN_API_KEY غير مضبوط في ملف .env.collector.")
-    products = api_get(client, "products", {
-        "status": "eq.active", "barcode": "not.is.null",
-        "select": "id,name_ar,barcode,brand,model", "limit": str(max_products)
-    })
+    config = dict(connector.get("config") or {})
     local_stores = api_get(client, "stores", {"select": "id,slug,status", "limit": "200"})
     local_stores = [store for store in local_stores if store.get("status") in ("active", "draft")]
     output = []
-    with httpx.Client(timeout=httpx.Timeout(20.0, connect=8.0), follow_redirects=False, trust_env=False) as provider:
+    processed_barcodes = set()
+    headers_provider = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    with httpx.Client(timeout=httpx.Timeout(30.0, connect=8.0), follow_redirects=False, trust_env=False) as provider:
+        if config.get("catalog_import", True):
+            params = {"limit": str(min(max(int(config.get("catalog_page_size", 200)), 1), 200))}
+            if config.get("catalog_cursor"):
+                params["cursor"] = config["catalog_cursor"]
+            page_response = provider.get("https://api.muwazin.me/v1/products", params=params, headers=headers_provider)
+            if page_response.status_code == 403:
+                body = page_response.json()
+                error = body.get("error") or {}
+                if error.get("code") == "browse_capped":
+                    config["catalog_import"] = False
+                    api_patch(client, "store_connectors", {"id": f"eq.{connector['id']}"}, {"config": config})
+                else:
+                    page_response.raise_for_status()
+            else:
+                page_response.raise_for_status()
+                page, next_cursor = extract_browse_products(page_response.json())
+                if not page and next_cursor:
+                    raise ValueError("أعاد Muwazin صفحة كتالوج فارغة مع مؤشر متابعة؛ أوقفنا الاستيراد لتجنب حلقة لا نهائية.")
+                for provider_product in page:
+                    barcode = str(provider_product.get("barcode") or "").strip()
+                    if not barcode:
+                        continue
+                    local_product = get_or_create_muwazin_product(client, provider_product)
+                    if not local_product:
+                        continue
+                    processed_barcodes.add(barcode)
+                    hide_muwazin_listings(client, local_product["id"], barcode)
+                    output.extend(normalize_barcode_result(provider_product, local_stores, local_product))
+                config["catalog_cursor"] = next_cursor
+                if not next_cursor:
+                    config["catalog_import"] = False
+                api_patch(client, "store_connectors", {"id": f"eq.{connector['id']}"}, {"config": config})
+
+        products = api_get(client, "products", {
+            "status": "eq.active", "barcode": "not.is.null",
+            "select": "id,name_ar,barcode,brand,model,status,updated_at",
+            "order": "updated_at.asc", "limit": str(max_products)
+        })
         for index, product in enumerate(products):
             barcode = str(product.get("barcode") or "").strip()
-            if not barcode:
+            if not barcode or barcode in processed_barcodes:
                 continue
             response = provider.get(
                 f"https://api.muwazin.me/v1/barcodes/{quote(barcode, safe='')}",
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                headers=headers_provider,
             )
             if response.status_code == 404:
-                api_patch(client, "store_products", {"product_id": f"eq.{product['id']}", "external_id": f"like.muwazin:{barcode}:*"}, {"status": "draft"})
-                continue
-            if response.status_code == 429:
+                hide_muwazin_listings(client, product["id"], barcode)
+            elif response.status_code == 429:
                 retry_after = min(int(response.headers.get("Retry-After", "30")), 60)
                 raise ValueError(f"تجاوز حد طلبات Muwazin؛ أعد المحاولة بعد {retry_after} ثانية.")
-            response.raise_for_status()
-            # Hide this barcode's previous provider listings first; only fresh returned offers are reactivated.
-            api_patch(client, "store_products", {"product_id": f"eq.{product['id']}", "external_id": f"like.muwazin:{barcode}:*"}, {"status": "draft"})
-            output.extend(normalize_barcode_result(response.json(), local_stores, product))
+            else:
+                response.raise_for_status()
+                hide_muwazin_listings(client, product["id"], barcode)
+                output.extend(normalize_barcode_result(response.json(), local_stores, product))
+            api_patch(client, "products", {"id": f"eq.{product['id']}"}, {"updated_at": datetime.now(timezone.utc).isoformat()})
             if index < len(products) - 1:
                 time.sleep(2.1)
     return output
@@ -167,7 +254,7 @@ def collect_one(connector_id: str):
         job_id = job[0]["id"]
         try:
             if config.get("provider") == "muwazin":
-                items = fetch_muwazin_items(client, max_products=int(config.get("max_products_per_run", 20)))
+                items = fetch_muwazin_items(client, connector, max_products=int(config.get("max_products_per_run", 20)))
                 mapping = {}
             else:
                 feed_url = safe_feed_url(config.get("feed_url", ""))

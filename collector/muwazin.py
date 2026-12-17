@@ -61,3 +61,24 @@ def normalize_barcode_result(data: dict, local_stores: list[dict], product: dict
             "match_confidence": 1.0,
         })
     return output
+
+
+def extract_browse_products(data: dict) -> tuple[list[dict], str | None]:
+    """Accept documented cursor pages and tolerate common collection wrappers."""
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)], None
+    if not isinstance(data, dict):
+        return [], None
+    for key in ("items", "results", "products"):
+        value = data.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)], data.get("nextCursor")
+    value = data.get("data")
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)], data.get("nextCursor")
+    if isinstance(value, dict):
+        for key in ("items", "results", "products"):
+            nested = value.get(key)
+            if isinstance(nested, list):
+                return [item for item in nested if isinstance(item, dict)], data.get("nextCursor") or value.get("nextCursor")
+    return [], data.get("nextCursor")
