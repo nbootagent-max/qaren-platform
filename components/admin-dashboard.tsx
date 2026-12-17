@@ -59,6 +59,8 @@ export function AdminDashboard() {
   const [importStoreId, setImportStoreId] = useState("");
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  const [discoveryBusyStore, setDiscoveryBusyStore] = useState<string | null>(null);
+  const [discoveryReport, setDiscoveryReport] = useState<{ storeName: string; candidates: { kind: string; url: string; label: string; confidence: string; sample_count?: number }[]; diagnostics: { check: string; status: string; detail?: string }[]; notes: string[]; product_samples: { name: string; price: string; currency: string; gtin: string }[] } | null>(null);
 
   const loadDashboard = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
@@ -263,6 +265,27 @@ export function AdminDashboard() {
     } finally { setImportBusy(false); }
   }
 
+  async function discoverStore(store: Store) {
+    setDiscoveryBusyStore(store.id);
+    setDiscoveryReport(null);
+    setMessage("جارٍ فحص الموقع بحثاً عن مصادر منتجات عامة…");
+    try {
+      const response = await fetch("/api/admin/discover-store", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storeId: store.id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "تعذر فحص مصادر المتجر.");
+      setDiscoveryReport({ storeName: store.name_ar, ...result });
+      setMessage("اكتمل الفحص. راجع المصادر المكتشفة؛ لم يتم تفعيل أي موصل أو نشر أي سعر تلقائياً.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "تعذر فحص المتجر.");
+    } finally {
+      setDiscoveryBusyStore(null);
+    }
+  }
+
   async function setConnectorStatus(connector: Connector, status: Connector["status"]) {
     const supabase = getSupabaseBrowserClient();
     const { error } = await supabase.from("store_connectors").update({ status }).eq("id", connector.id);
@@ -303,9 +326,21 @@ export function AdminDashboard() {
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>المتاجر</h2><p>أضف المتاجر التي ستُربط لاحقاً بمصادر أسعار موثوقة.</p></div></div>
       <form className="store-form" onSubmit={addStore}><label>اسم المتجر<input value={storeName} onChange={e=>setStoreName(e.target.value)} placeholder="مثال: متجر تجريبي" required/></label><label>رابط الموقع<input type="url" value={storeUrl} onChange={e=>setStoreUrl(e.target.value)} placeholder="https://example.com" required/></label><button disabled={busy}>إضافة متجر</button></form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>الموقع</th><th>الحالة</th><th>آخر مزامنة ناجحة</th><th>إجراء</th></tr></thead><tbody>
-        {stores.map(store=><tr key={store.id}><td>{store.name_ar}</td><td><a href={store.website_url} target="_blank" rel="noreferrer">{store.website_url}</a></td><td><span className={store.status==="active"?"status-active":"status-muted"}>{store.status==="active"?"نشط":store.status==="draft"?"قيد الإعداد":"مؤرشف"}</span></td><td>{store.last_successful_sync_at ? new Date(store.last_successful_sync_at).toLocaleString("ar-SA") : "لم تتم المزامنة"}</td><td><button className="admin-quiet" onClick={()=>toggleStore(store)}>{store.status==="active"?"أرشفة":store.status==="draft"?"تفعيل":"إعادة تفعيل"}</button></td></tr>)}
+        {stores.map(store=><tr key={store.id}><td>{store.name_ar}</td><td><a href={store.website_url} target="_blank" rel="noreferrer">{store.website_url}</a></td><td><span className={store.status==="active"?"status-active":"status-muted"}>{store.status==="active"?"نشط":store.status==="draft"?"قيد الإعداد":"مؤرشف"}</span></td><td>{store.last_successful_sync_at ? new Date(store.last_successful_sync_at).toLocaleString("ar-SA") : "لم تتم المزامنة"}</td><td><button className="admin-quiet" disabled={!!discoveryBusyStore} onClick={()=>discoverStore(store)}>{discoveryBusyStore===store.id?"جارٍ الفحص…":"فحص مصادر الأسعار"}</button> <button className="admin-quiet" onClick={()=>toggleStore(store)}>{store.status==="active"?"أرشفة":store.status==="draft"?"تفعيل":"إعادة تفعيل"}</button></td></tr>)}
         {!stores.length && <tr><td colSpan={5}>لا توجد متاجر مسجلة. أضف أول متجر من النموذج أعلاه.</td></tr>}
       </tbody></table></div>
+      {discoveryReport && <div className="admin-discovery-report">
+        <h3>نتيجة فحص: {discoveryReport.storeName}</h3>
+        <p>المصادر المرشحة: {discoveryReport.candidates.length} · عينات عروض منظمة: {discoveryReport.product_samples.length} · روابط خريطة الموقع: {discoveryReport.sitemap_url_count ?? 0}</p>
+        {discoveryReport.candidates.map((candidate, index)=><article key={candidate.kind+candidate.url+index}>
+          <strong>{candidate.kind==="schema_product_offers"?"بيانات منتجات وأسعار منظمة":candidate.kind==="feed"?"موجز بيانات":"مؤشر منصة"}</strong>
+          <span> · الثقة: {candidate.confidence}</span>
+          <p>{candidate.label}</p><a href={candidate.url} target="_blank" rel="noreferrer">{candidate.url}</a>
+        </article>)}
+        {discoveryReport.product_samples.length>0 && <div><h4>عينات أسعار مستخرجة (للمراجعة فقط)</h4>{discoveryReport.product_samples.slice(0,8).map((item,index)=><p key={index}>{item.name || "منتج بلا اسم"} — {item.price} {item.currency} {item.gtin ? "· باركود "+item.gtin : ""}</p>)}</div>}
+        <details><summary>تفاصيل الفحص</summary>{discoveryReport.diagnostics.map((item,index)=><p key={index}>{item.check}: {item.status} {item.detail || ""}</p>)}</details>
+        {discoveryReport.notes.map((note,index)=><p className="admin-footnote" key={index}>{note}</p>)}
+      </div>}
     </section>
 
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>استيراد المنتجات والأسعار</h2><p>ارفع ملف CSV لكل متجر. استخدم الأعمدة الموضحة في نموذج CSV، وتُسجل الأسعار مع وقت الاستيراد.</p></div></div>
