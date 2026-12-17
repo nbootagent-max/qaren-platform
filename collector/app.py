@@ -97,7 +97,6 @@ def collect_one(connector_id: str):
             raise ValueError("المتجر غير نشط أو غير موجود.")
         config = connector.get("config") or {}
         api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"last_attempt_at": datetime.now(timezone.utc).isoformat()})
-        feed_url = safe_feed_url(config.get("feed_url", ""))
         secret_name = "CONNECTOR_" + "".join(ch if ch.isalnum() else "_" for ch in connector["connector_key"].upper()) + "_TOKEN"
         token = os.getenv(secret_name)
         request_headers = {"Accept": "application/json"}
@@ -106,6 +105,7 @@ def collect_one(connector_id: str):
         job = api_post(client, "scraping_jobs", {"store_id": connector["store_id"], "connector_id": connector_id, "job_type": "price_sync", "status": "running", "started_at": datetime.now(timezone.utc).isoformat()})
         job_id = job[0]["id"]
         try:
+            feed_url = safe_feed_url(config.get("feed_url", ""))
             response = client.get(feed_url, headers=request_headers)
             response.raise_for_status()
             data = response.json()
