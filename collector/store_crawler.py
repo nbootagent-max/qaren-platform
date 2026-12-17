@@ -199,7 +199,7 @@ def _products(parser: PageParser, page_url: str) -> list[dict]:
 
 def _product_links(parser: PageParser, base_url: str, host: str, patterns: list[str]) -> list[str]:
     found = []
-    regexes = [re.compile(p, re.I) for p in patterns] if patterns else [PRODUCT_PATH_RE]
+    regexes = [PRODUCT_PATH_RE, *[re.compile(p, re.I) for p in patterns]]
     for href in parser.links:
         url = urljoin(base_url, href)
         parsed = urlparse(url)
@@ -239,7 +239,7 @@ def crawl_store_catalog(store_url: str, config: dict) -> dict:
     delay = max(2.0, min(float(config.get("request_delay_seconds", 3)), 30.0))
     offset = max(0, int(config.get("catalog_offset", 0)))
     product_patterns = config.get("product_url_patterns") or []
-    product_regexes = [re.compile(p, re.I) for p in product_patterns] if product_patterns else [PRODUCT_PATH_RE]
+    product_regexes = [PRODUCT_PATH_RE, *[re.compile(p, re.I) for p in product_patterns]]
 
     with httpx.Client(timeout=httpx.Timeout(18.0, connect=6.0), follow_redirects=False, trust_env=False) as client:
         status, robots_text, _ = _read(client, robots_url, host)
