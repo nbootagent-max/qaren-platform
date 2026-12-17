@@ -28,4 +28,4 @@ jobs:
       - run: pip install -r collector/requirements.txt
       - name: Run collector unit tests
         working-directory: collector
-        run: python -m unittest test_app.py
+        run: python -m unittest discover -v

@@ -13,6 +13,7 @@ import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from muwazin import extract_browse_products, normalize_barcode_result
+from store_crawler import crawl_store_products
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
 
@@ -255,6 +256,29 @@ def collect_one(connector_id: str):
         try:
             if config.get("provider") == "muwazin":
                 items = fetch_muwazin_items(client, connector, max_products=int(config.get("max_products_per_run", 20)))
+                mapping = {}
+            elif config.get("provider") == "store_crawler":
+                store_url = safe_feed_url(config.get("store_url", ""))
+                page_size = max(1, min(int(config.get("max_search_queries", 10)), 30))
+                catalog_params = {
+                    "status": "eq.active",
+                    "select": "id,name_ar,barcode,brand,model,status",
+                    "order": "id.asc",
+                    "limit": str(page_size)
+                }
+                last_product_id = config.get("last_product_id")
+                if last_product_id:
+                    catalog_params["id"] = f"gt.{last_product_id}"
+                catalog = api_get(client, "products", catalog_params)
+                if not catalog and last_product_id:
+                    # Wrap to the beginning once the last page has been reached.
+                    config.pop("last_product_id", None)
+                    catalog_params.pop("id", None)
+                    catalog = api_get(client, "products", catalog_params)
+                items = crawl_store_products(store_url, config, catalog)
+                if catalog:
+                    config["last_product_id"] = catalog[-1]["id"]
+                    api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"config": config})
                 mapping = {}
             else:
                 feed_url = safe_feed_url(config.get("feed_url", ""))
