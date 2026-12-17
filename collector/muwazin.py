@@ -25,8 +25,6 @@ def normalize_barcode_result(data: dict, local_stores: list[dict], product: dict
         # Qaren's current schema has no explicit price-basis column. Only compare pack/item prices.
         if offer.get("priceBasis") != "item":
             continue
-        if offer.get("stale") is True:
-            continue
         try:
             price = float(offer.get("price"))
         except (TypeError, ValueError):
@@ -37,8 +35,11 @@ def normalize_barcode_result(data: dict, local_stores: list[dict], product: dict
         parsed = urlparse(product_url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             continue
-        availability = "in_stock" if offer.get("inStock") is True else (
-            "out_of_stock" if offer.get("inStock") is False else "unknown"
+        stale = offer.get("stale") is True
+        availability = "unknown" if stale else (
+            "in_stock" if offer.get("inStock") is True else (
+                "out_of_stock" if offer.get("inStock") is False else "unknown"
+            )
         )
         scraped_at = offer.get("scrapedAt") or root.get("updatedAt")
         output.append({
@@ -51,6 +52,7 @@ def normalize_barcode_result(data: dict, local_stores: list[dict], product: dict
             "original_price": offer.get("originalPrice"),
             "currency": str(offer.get("currency") or "SAR")[:8],
             "availability": availability,
+            "stale": stale,
             "barcode": product.get("barcode"),
             "brand": root.get("brand") or product.get("brand"),
             "model": root.get("model") or product.get("model"),
