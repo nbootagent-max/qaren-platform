@@ -212,6 +212,98 @@ def _product_links(parser: PageParser, base_url: str, host: str, patterns: list[
     return found
 
 
+
+def _sitemap_entries(xml_text: str) -> tuple[bool, list[str]]:
+    """Return (is_sitemap_index, loc URLs) from a sitemap XML document."""
+    root = ElementTree.fromstring(xml_text)
+    root_kind = root.tag.rsplit("}", 1)[-1].lower()
+    is_index = root_kind == "sitemapindex"
+    entries = []
+    for element in root.iter():
+        if element.tag.rsplit("}", 1)[-1].lower() == "loc" and element.text:
+            value = element.text.strip()
+            if value:
+                entries.append(value)
+    return is_index, entries
+
+
+def crawl_store_catalog(store_url: str, config: dict) -> dict:
+    """Read a bounded slice of all public product URLs exposed by permitted sitemaps."""
+    host = _host(store_url)
+    parsed = urlparse(store_url)
+    origin = urlunparse((parsed.scheme, parsed.netloc, "", "", "", ""))
+    robots_url = origin + "/robots.txt"
+    max_pages = max(1, min(int(config.get("max_product_pages", 50)), 100))
+    max_sitemaps = max(1, min(int(config.get("max_sitemaps", 10)), 20))
+    max_discovered = max(100, min(int(config.get("max_discovered_pages", 20000)), 50000))
+    delay = max(2.0, min(float(config.get("request_delay_seconds", 3)), 30.0))
+    offset = max(0, int(config.get("catalog_offset", 0)))
+    product_patterns = config.get("product_url_patterns") or []
+    product_regexes = [re.compile(p, re.I) for p in product_patterns] if product_patterns else [PRODUCT_PATH_RE]
+
+    with httpx.Client(timeout=httpx.Timeout(18.0, connect=6.0), follow_redirects=False, trust_env=False) as client:
+        status, robots_text, _ = _read(client, robots_url, host)
+        parser = _robots_parser(status, robots_text)
+        parser.set_url(robots_url)
+
+        declared = re.findall(r"(?im)^\\s*sitemap:\\s*(\\S+)", robots_text)
+        pending = declared[:max_sitemaps] if declared else [origin + "/sitemap.xml"]
+        visited_sitemaps: set[str] = set()
+        product_urls: list[str] = []
+        while pending and len(visited_sitemaps) < max_sitemaps and len(product_urls) < max_discovered:
+            sitemap_url = pending.pop(0)
+            if sitemap_url in visited_sitemaps:
+                continue
+            if urlparse(sitemap_url).scheme != "https" or urlparse(sitemap_url).hostname != host:
+                continue
+            if not parser.can_fetch(USER_AGENT, sitemap_url):
+                continue
+            visited_sitemaps.add(sitemap_url)
+            status, xml_text, _ = _read(client, sitemap_url, host)
+            if status != 200 or not xml_text.strip():
+                continue
+            try:
+                is_index, entries = _sitemap_entries(xml_text)
+            except ElementTree.ParseError:
+                continue
+            for entry in entries:
+                if urlparse(entry).scheme != "https" or urlparse(entry).hostname != host:
+                    continue
+                if is_index:
+                    if entry not in visited_sitemaps and entry not in pending and len(visited_sitemaps) + len(pending) < max_sitemaps:
+                        pending.append(entry)
+                else:
+                    path = urlparse(entry).path
+                    if any(rx.search(path) for rx in product_regexes) and parser.can_fetch(USER_AGENT, entry):
+                        product_urls.append(entry)
+                if len(product_urls) >= max_discovered:
+                    break
+
+        product_urls = list(dict.fromkeys(product_urls))
+        page_urls = product_urls[offset:offset + max_pages]
+        items_by_url: dict[str, dict] = {}
+        for page_url in page_urls:
+            if not parser.can_fetch(USER_AGENT, page_url):
+                continue
+            status, html, _ = _read(client, page_url, host)
+            if status == 200:
+                page_parser = PageParser()
+                page_parser.feed(html)
+                for item in _products(page_parser, page_url):
+                    if item.get("title") and is_food_product(item["title"], item.get("category")):
+                        items_by_url[item["product_url"]] = item
+            time.sleep(delay)
+
+    next_offset = offset + len(page_urls)
+    done = next_offset >= len(product_urls)
+    return {
+        "items": list(items_by_url.values()),
+        "next_offset": None if done else next_offset,
+        "done": done,
+        "product_urls_discovered": len(product_urls),
+        "product_pages_checked": len(page_urls),
+    }
+
 def crawl_store_products(store_url: str, config: dict, products: list[dict]) -> list[dict]:
     """Search a store for known Qaren products, then parse permitted product pages."""
     host = _host(store_url)
