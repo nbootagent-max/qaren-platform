@@ -7,6 +7,7 @@ os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-only-placeholder")
 os.environ.setdefault("WORKER_TOKEN", "test-only-placeholder")
 
 from app import connector_is_due, get_path, mapped, safe_feed_url, store_allows_collection
+from discovery import DiscoveryHTMLParser, _product_offers, validate_public_https_url
 
 
 class CollectorHelpersTest(unittest.TestCase):

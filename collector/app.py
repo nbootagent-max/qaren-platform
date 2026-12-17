@@ -238,3 +238,18 @@ def manual_collect(connector_id: str, background_tasks: BackgroundTasks, x_worke
         raise HTTPException(status_code=401, detail="Unauthorized")
     background_tasks.add_task(collect_one, connector_id)
     return {"queued": True, "connector_id": connector_id}
+
+from pydantic import BaseModel, Field
+from discovery import discover_store_sources
+
+class DiscoveryRequest(BaseModel):
+    website_url: str = Field(min_length=12, max_length=2048)
+
+@app.post("/discover")
+def discover_sources(payload: DiscoveryRequest, x_worker_token: str | None = Header(default=None)):
+    if not x_worker_token or x_worker_token != WORKER_TOKEN:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        return discover_store_sources(payload.website_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
