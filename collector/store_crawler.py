@@ -159,6 +159,31 @@ def _products(parser: PageParser, page_url: str) -> list[dict]:
                     "availability": stock,
                     "stale": False,
                 })
+    if not found:
+        meta = parser.meta
+        title = meta.get("og:title") or meta.get("twitter:title") or meta.get("title")
+        raw_price = meta.get("product:price:amount") or meta.get("og:price:amount") or meta.get("price")
+        try:
+            price = float(str(raw_price).replace(",", "")) if raw_price else 0
+        except (TypeError, ValueError):
+            price = 0
+        if title and price > 0:
+            availability = str(meta.get("product:availability") or meta.get("availability") or "").lower()
+            stock = "out_of_stock" if "outofstock" in availability or "out of stock" in availability else ("in_stock" if "instock" in availability or "in stock" in availability else "unknown")
+            found.append({
+                "external_id": str(meta.get("product:retailer_item_id") or meta.get("sku") or page_url)[:250],
+                "title": title[:250],
+                "product_url": page_url,
+                "price": price,
+                "original_price": None,
+                "barcode": meta.get("product:gtin") or meta.get("gtin") or meta.get("gtin13") or None,
+                "brand": meta.get("product:brand") or meta.get("brand"),
+                "model": meta.get("product:model") or None,
+                "image_url": meta.get("og:image") or meta.get("twitter:image"),
+                "currency": str(meta.get("product:price:currency") or meta.get("og:price:currency") or "SAR")[:8],
+                "availability": stock,
+                "stale": False,
+            })
     return found[:10]
 
 
