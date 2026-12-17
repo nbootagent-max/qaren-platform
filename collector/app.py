@@ -131,11 +131,14 @@ def fetch_muwazin_items(client, max_products=20):
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             )
             if response.status_code == 404:
+                api_patch(client, "store_products", {"product_id": f"eq.{product['id']}", "external_id": f"like.muwazin:{barcode}:*"}, {"status": "draft"})
                 continue
             if response.status_code == 429:
                 retry_after = min(int(response.headers.get("Retry-After", "30")), 60)
                 raise ValueError(f"تجاوز حد طلبات Muwazin؛ أعد المحاولة بعد {retry_after} ثانية.")
             response.raise_for_status()
+            # Hide this barcode's previous provider listings first; only fresh returned offers are reactivated.
+            api_patch(client, "store_products", {"product_id": f"eq.{product['id']}", "external_id": f"like.muwazin:{barcode}:*"}, {"status": "draft"})
             output.extend(normalize_barcode_result(response.json(), local_stores, product))
             if index < len(products) - 1:
                 time.sleep(2.1)
