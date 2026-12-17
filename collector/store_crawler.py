@@ -16,6 +16,7 @@ from urllib.parse import quote, urljoin, urlparse, urlunparse
 from xml.etree import ElementTree
 
 import httpx
+from food_filter import is_food_product
 
 USER_AGENT = "QarenPriceCollector/1.0 (+https://qaren.mzaiabot.bid/bot)"
 MAX_PAGE_BYTES = 1_500_000
@@ -288,7 +289,7 @@ def crawl_store_products(store_url: str, config: dict, products: list[dict]) -> 
             page_parser.feed(html)
             for item in _products(page_parser, page_url):
                 _same_host_url(item["product_url"], host)
-                if item["title"]:
+                if item["title"] and is_food_product(item["title"], item.get("category")):
                     results[item["product_url"]] = item
             time.sleep(delay)
 
