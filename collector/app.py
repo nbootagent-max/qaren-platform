@@ -110,7 +110,7 @@ def store_allows_collection(status: str):
     return status in {"draft", "active"}
 
 
-def fetch_muwazin_items(client, max_products=100):
+def fetch_muwazin_items(client, max_products=20):
     token = os.getenv("MUWAZIN_API_KEY")
     if not token:
         raise ValueError("MUWAZIN_API_KEY غير مضبوط في ملف .env.collector.")
@@ -164,7 +164,7 @@ def collect_one(connector_id: str):
         job_id = job[0]["id"]
         try:
             if config.get("provider") == "muwazin":
-                items = fetch_muwazin_items(client, max_products=int(config.get("max_products_per_run", 100)))
+                items = fetch_muwazin_items(client, max_products=int(config.get("max_products_per_run", 20)))
                 mapping = {}
             else:
                 feed_url = safe_feed_url(config.get("feed_url", ""))
