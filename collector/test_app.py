@@ -6,7 +6,7 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-only-placeholder")
 os.environ.setdefault("WORKER_TOKEN", "test-only-placeholder")
 
-from app import connector_is_due, get_path, mapped, safe_feed_url, store_allows_collection
+from app import connector_is_due, connector_min_interval_minutes, get_path, mapped, safe_feed_url, store_allows_collection
 from discovery import DiscoveryHTMLParser, _product_offers, validate_public_https_url
 from muwazin import extract_browse_products, normalize_barcode_result
 
@@ -48,6 +48,27 @@ class CollectorHelpersTest(unittest.TestCase):
         self.assertFalse(connector_is_due(item, now))
         item["last_attempt_at"] = (now - timedelta(minutes=61)).isoformat()
         self.assertTrue(connector_is_due(item, now))
+
+    def test_catalog_import_uses_fifteen_minute_cadence(self):
+        item = {
+            "min_interval_minutes": 720,
+            "config": {"provider": "store_catalog_crawler", "catalog_complete": False},
+        }
+        self.assertEqual(connector_min_interval_minutes(item), 15)
+
+    def test_completed_catalog_returns_to_normal_refresh_cadence(self):
+        item = {
+            "min_interval_minutes": 720,
+            "config": {"provider": "store_catalog_crawler", "catalog_complete": True},
+        }
+        self.assertEqual(connector_min_interval_minutes(item), 720)
+
+    def test_catalog_import_interval_is_bounded(self):
+        item = {
+            "min_interval_minutes": 720,
+            "config": {"provider": "store_catalog_crawler", "initial_import_interval_minutes": 1},
+        }
+        self.assertEqual(connector_min_interval_minutes(item), 15)
 
 
 if __name__ == "__main__":
