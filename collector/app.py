@@ -1,0 +1,204 @@
+import os
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote, urlparse
+from ipaddress import ip_address
+import socket
+import logging
+
+import httpx
+from fastapi import FastAPI, Header, HTTPException
+from celery import Celery
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("qaren.collector")
+
+SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+WORKER_TOKEN = os.environ["WORKER_TOKEN"]
+REST = f"{SUPABASE_URL}/rest/v1"
+
+celery = Celery("qaren_collector", broker=REDIS_URL, backend=REDIS_URL)
+celery.conf.update(
+    timezone="Asia/Riyadh",
+    beat_schedule={"collect-active-connectors": {"task": "collector.collect_due", "schedule": 900.0}},
+    task_serializer="json", result_serializer="json", accept_content=["json"],
+)
+
+app = FastAPI(title="Qaren Price Collector", version="0.1.0")
+
+def headers(prefer: str | None = None):
+    h = {"apikey": SUPABASE_SERVICE_ROLE_KEY, "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}", "Content-Type": "application/json"}
+    if prefer:
+        h["Prefer"] = prefer
+    return h
+
+def api_get(client, table, params):
+    r = client.get(f"{REST}/{table}", params=params, headers=headers())
+    r.raise_for_status()
+    return r.json()
+
+def api_post(client, table, payload, prefer="return=representation"):
+    r = client.post(f"{REST}/{table}", json=payload, headers=headers(prefer))
+    r.raise_for_status()
+    return r.json()
+
+def api_patch(client, table, params, payload):
+    r = client.patch(f"{REST}/{table}", params=params, json=payload, headers=headers("return=minimal"))
+    r.raise_for_status()
+
+def safe_feed_url(url: str):
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("مصدر البيانات يجب أن يكون رابط HTTPS صالحاً.")
+    if parsed.username or parsed.password:
+        raise ValueError("لا تضع بيانات اعتماد داخل رابط المصدر؛ استخدم متغيرات البيئة.")
+    try:
+        ip = ip_address(parsed.hostname)
+        if not ip.is_global:
+            raise ValueError("عنوان مصدر البيانات غير مسموح.")
+    except ValueError as e:
+        if "not permitted" in str(e) or "غير مسموح" in str(e):
+            raise
+        # Hostnames are resolved and checked to reduce SSRF exposure.
+        try:
+            addresses = {ip_address(item[4][0]) for item in socket.getaddrinfo(parsed.hostname, 443, type=socket.SOCK_STREAM)}
+        except OSError as resolve_error:
+            raise ValueError("تعذر التحقق من نطاق مصدر البيانات.") from resolve_error
+        if not addresses or any(not address.is_global for address in addresses):
+            raise ValueError("نطاق مصدر البيانات يحل إلى عنوان غير عام.")
+    return url
+
+def get_path(data, path):
+    value = data
+    for part in path.split(".") if path else []:
+        if isinstance(value, dict):
+            value = value.get(part)
+        else:
+            return None
+    return value
+
+def mapped(item, mapping, field):
+    return item.get(mapping.get(field, field)) if isinstance(item, dict) else None
+
+def log_sync(client, job_id, store_id, level, message, details=None):
+    api_post(client, "sync_logs", {"job_id": job_id, "store_id": store_id, "level": level, "message": message, "details": details or {}})
+
+def collect_one(connector_id: str):
+    with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=False) as client:
+        rows = api_get(client, "store_connectors", {"id": f"eq.{connector_id}", "select": "*", "limit": "1"})
+        if not rows:
+            raise ValueError("الموصل غير موجود.")
+        connector = rows[0]
+        if connector["status"] != "active":
+            return {"skipped": True, "reason": "connector_not_active"}
+        store_rows = api_get(client, "stores", {"id": f"eq.{connector['store_id']}", "select": "id,name_ar,status", "limit": "1"})
+        if not store_rows or store_rows[0]["status"] != "active":
+            raise ValueError("المتجر غير نشط أو غير موجود.")
+        config = connector.get("config") or {}
+        api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"last_attempt_at": datetime.now(timezone.utc).isoformat()})
+        secret_name = "CONNECTOR_" + "".join(ch if ch.isalnum() else "_" for ch in connector["connector_key"].upper()) + "_TOKEN"
+        token = os.getenv(secret_name)
+        request_headers = {"Accept": "application/json"}
+        if token:
+            request_headers["Authorization"] = f"Bearer {token}"
+        job = api_post(client, "scraping_jobs", {"store_id": connector["store_id"], "connector_id": connector_id, "job_type": "price_sync", "status": "running", "started_at": datetime.now(timezone.utc).isoformat()})
+        job_id = job[0]["id"]
+        try:
+            feed_url = safe_feed_url(config.get("feed_url", ""))
+            response = client.get(feed_url, headers=request_headers)
+            response.raise_for_status()
+            data = response.json()
+            items = get_path(data, config.get("items_path", "products"))
+            if not isinstance(items, list):
+                raise ValueError("يجب أن يحتوي JSON على مصفوفة منتجات في المسار المحدد.")
+            mapping = config.get("field_mapping") or {}
+            seen = changed = errors = 0
+            for item in items:
+                try:
+                    external_id = mapped(item, mapping, "external_id")
+                    title = mapped(item, mapping, "title")
+                    product_url = mapped(item, mapping, "product_url")
+                    price = mapped(item, mapping, "price")
+                    barcode = mapped(item, mapping, "barcode")
+                    if not external_id or not title or not product_url or price is None:
+                        raise ValueError("سجل المنتج ينقصه external_id أو title أو product_url أو price.")
+                    price = float(price)
+                    if price <= 0:
+                        raise ValueError("السعر يجب أن يكون أكبر من صفر.")
+                    safe_feed_url(product_url)
+                    product_rows = []
+                    if barcode:
+                        product_rows = api_get(client, "products", {"barcode": f"eq.{barcode}", "select": "id,status", "limit": "2"}) if barcode else []
+                    if len(product_rows) > 1:
+                        raise ValueError("الباركود مرتبط بأكثر من منتج؛ يلزم تدقيق المطابقة يدوياً.")
+                    verified = len(product_rows) == 1 and product_rows[0]["status"] == "active"
+                    if product_rows:
+                        product_id = product_rows[0]["id"]
+                    else:
+                        existing_listing = api_get(client, "store_products", {"store_id": f"eq.{connector['store_id']}", "external_id": f"eq.{external_id}", "select": "product_id", "limit": "1"})
+                        if existing_listing:
+                            product_id = existing_listing[0]["product_id"]
+                        else:
+                            draft = api_post(client, "products", {"name_ar": str(title)[:250], "barcode": str(barcode) if barcode else None, "brand": mapped(item, mapping, "brand"), "model": mapped(item, mapping, "model"), "status": "draft", "normalized_name": str(title).strip().lower()})
+                            product_id = draft[0]["id"]
+                    currency = mapped(item, mapping, "currency") or "SAR"
+                    availability = mapped(item, mapping, "availability") or "unknown"
+                    listing = api_post(client, "store_products", {
+                        "store_id": connector["store_id"], "product_id": product_id, "external_id": str(external_id),
+                        "title_at_store": str(title)[:250], "product_url": product_url, "image_url": mapped(item, mapping, "image_url"),
+                        "currency": currency, "availability": str(availability), "is_verified_match": verified,
+                        "match_method": "barcode" if verified else "unverified_draft", "match_confidence": 1 if verified else 0,
+                        "last_seen_at": datetime.now(timezone.utc).isoformat(), "last_price_at": datetime.now(timezone.utc).isoformat(),
+                        "status": "active" if verified else "draft"
+                    }, prefer="resolution=merge-duplicates,return=representation")
+                    listing_id = listing[0]["id"]
+                    latest = api_get(client, "price_history", {"store_product_id": f"eq.{listing_id}", "select": "price", "order": "observed_at.desc", "limit": "1"})
+                    if not latest or float(latest[0]["price"]) != price:
+                        api_post(client, "price_history", {"store_product_id": listing_id, "price": price, "currency": currency, "availability": str(availability), "observed_at": datetime.now(timezone.utc).isoformat()})
+                        changed += 1
+                    seen += 1
+                except Exception as item_error:
+                    errors += 1
+                    log_sync(client, job_id, connector["store_id"], "warning", "تم تجاوز سجل منتج غير صالح", {"error": str(item_error)[:500]})
+            status = "succeeded" if errors == 0 else ("partial" if seen else "failed")
+            api_patch(client, "scraping_jobs", {"id": f"eq.{job_id}"}, {"status": status, "products_seen": seen, "prices_changed": changed, "error_count": errors, "finished_at": datetime.now(timezone.utc).isoformat()})
+            api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"last_attempt_at": datetime.now(timezone.utc).isoformat(), "last_success_at": datetime.now(timezone.utc).isoformat() if seen else connector.get("last_success_at"), "last_error": None if errors == 0 else f"{errors} invalid feed records"})
+            if seen:
+                api_patch(client, "stores", {"id": f"eq.{connector['store_id']}"}, {"last_successful_sync_at": datetime.now(timezone.utc).isoformat()})
+            log_sync(client, job_id, connector["store_id"], "info", "انتهت مزامنة مصدر الأسعار", {"products_seen": seen, "prices_changed": changed, "errors": errors})
+            return {"job_id": job_id, "products_seen": seen, "prices_changed": changed, "errors": errors, "status": status}
+        except Exception as exc:
+            api_patch(client, "scraping_jobs", {"id": f"eq.{job_id}"}, {"status": "failed", "error_count": 1, "error_summary": str(exc)[:1000], "finished_at": datetime.now(timezone.utc).isoformat()})
+            api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"status": "error", "last_attempt_at": datetime.now(timezone.utc).isoformat(), "last_error": str(exc)[:1000]})
+            log_sync(client, job_id, connector["store_id"], "error", "فشلت مزامنة مصدر الأسعار", {"error": str(exc)[:1000]})
+            raise
+
+@celery.task(name="collector.collect_connector")
+def collect_connector(connector_id: str):
+    return collect_one(connector_id)
+
+@celery.task(name="collector.collect_due")
+def collect_due():
+    now = datetime.now(timezone.utc)
+    with httpx.Client(timeout=20) as client:
+        connectors = api_get(client, "store_connectors", {"status": "eq.active", "select": "id,min_interval_minutes,last_attempt_at,last_success_at", "limit": "200"})
+    queued = 0
+    for item in connectors:
+        last = item.get("last_attempt_at") or item.get("last_success_at")
+        due = not last or now - datetime.fromisoformat(last.replace("Z", "+00:00")) >= timedelta(minutes=int(item["min_interval_minutes"]))
+        if due:
+            collect_connector.delay(item["id"])
+            queued += 1
+    return {"queued": queued}
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "qaren-collector"}
+
+@app.post("/collect/{connector_id}")
+def manual_collect(connector_id: str, x_worker_token: str | None = Header(default=None)):
+    if not x_worker_token or x_worker_token != WORKER_TOKEN:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    task = collect_connector.delay(connector_id)
+    return {"queued": True, "task_id": task.id}
