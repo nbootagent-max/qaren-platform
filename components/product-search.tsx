@@ -1,0 +1,48 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+
+type Product = { id: string; name_ar: string; brand: string | null; image_url: string | null };
+type Listing = { id: string; title_at_store: string; product_url: string; stores: { name_ar: string } | null };
+type Price = { store_product_id: string; price: number; observed_at: string };
+
+export function ProductSearch() {
+  const [term, setTerm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [results, setResults] = useState<Array<{ product: Product; listings: Array<Listing & { price?: number; observedAt?: string }> }>>([]);
+
+  async function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = term.trim();
+    if (value.length < 2) { setError("اكتب حرفين على الأقل للبحث."); return; }
+    setBusy(true); setError(""); setResults([]);
+    try {
+      const supabase = getSupabaseBrowserClient();
+      const { data: products, error: productError } = await supabase.from("products")
+        .select("id,name_ar,brand,image_url").eq("status", "active")
+        .or(`name_ar.ilike.%${value}%,brand.ilike.%${value}%,barcode.eq.${value}`)
+        .limit(20);
+      if (productError) throw productError;
+      if (!products?.length) { setResults([]); return; }
+      const ids = products.map((p) => p.id);
+      const { data: listings, error: listingError } = await supabase.from("store_products")
+        .select("id,product_id,title_at_store,product_url,stores(name_ar)")
+        .in("product_id", ids).eq("status", "active");
+      if (listingError) throw listingError;
+      const listingIds = (listings ?? []).map((l) => l.id);
+      const { data: prices, error: priceError } = listingIds.length
+        ? await supabase.from("price_history").select("store_product_id,price,observed_at")
+            .in("store_product_id", listingIds).order("observed_at", { ascending: false })
+        : { data: [], error: null };
+      if (priceError) throw priceError;
+      const latest = new Map<string, Price>();
+      for (const price of (prices ?? []) as Price[]) if (!latest.has(price.store_product_id)) latest.set(price.store_product_id, price);
+      setResults(products.map((product) => ({ product, listings: (listings ?? []).filter((l) => l.product_id === product.id).map((l) => ({ ...l, stores: Array.isArray(l.stores) ? l.stores[0] : l.stores, price: latest.get(l.id)?.price, observedAt: latest.get(l.id)?.observed_at })) })));
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إكمال البحث حالياً."); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="search-area"><form className="search" onSubmit={search}><span>⌕</span><input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="ابحث باسم المنتج أو الماركة أو الباركود" aria-label="ابحث عن منتج"/><button type="submit" disabled={busy}>{busy ? "جارٍ البحث…" : "قارن الأسعار"}</button></form>{error && <p className="search-message" role="alert">{error}</p>}{results.length > 0 && <div className="search-results">{results.map(({product,listings})=><article className="result-card" key={product.id}><strong>{product.name_ar}</strong>{product.brand && <small>{product.brand}</small>}{listings.length ? listings.map((l)=><div className="listing" key={l.id}><span>{l.stores?.name_ar ?? l.title_at_store}</span><b>{l.price != null ? `${Number(l.price).toFixed(2)} ر.س` : "السعر غير متاح"}</b><a href={l.product_url} target="_blank" rel="noreferrer">زيارة المتجر ↗</a></div>) : <small>لا توجد عروض مسجلة لهذا المنتج حتى الآن.</small>}</article>)}</div>}{!busy && term.trim().length >= 2 && results.length === 0 && !error && <p className="search-message">لم نعثر على منتجات مطابقة حالياً.</p>}</div>;
+}
