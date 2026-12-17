@@ -39,6 +39,21 @@ class StoreCrawlerTests(unittest.TestCase):
         items = _products(parser, "https://shop.example/products/item")
         self.assertEqual(items, [])
 
+    def test_extracts_price_from_product_meta_tags(self):
+        parser = PageParser()
+        parser.feed("""
+        <meta property="og:title" content="عصير برتقال 1 لتر">
+        <meta property="product:price:amount" content="7.25">
+        <meta property="product:price:currency" content="SAR">
+        <meta property="product:retailer_item_id" content="P-101">
+        <meta property="og:image" content="https://shop.example/images/juice.jpg">
+        """)
+        items = _products(parser, "https://shop.example/p/juice")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "عصير برتقال 1 لتر")
+        self.assertEqual(items[0]["price"], 7.25)
+        self.assertEqual(items[0]["external_id"], "P-101")
+
 
 if __name__ == "__main__":
     unittest.main()
