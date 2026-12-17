@@ -40,7 +40,7 @@ if (-not $found) {
     $lines.Add($tokenLine)
 }
 
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllLines($envPath, $lines, $utf8NoBom)
 
 Write-Host "تم إعداد WORKER_TOKEN محلياً وحفظ COLLECTOR_WORKER_TOKEN كسِر في Cloudflare."
