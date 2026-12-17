@@ -53,3 +53,9 @@
 .account-items article div{display:grid;gap:4px}.account-items small{font-size:11px;color:var(--muted)}.account-items>p{font-size:12px;color:var(--muted)}
 .account-alert-form{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end;margin-top:18px}
 @media(max-width:680px){.account-shell{padding:18px}.account-auth{padding:22px}.account-alert-form{grid-template-columns:1fr}}
+
+.result-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.result-title>div{display:grid;gap:4px}
+.save-product{border:1px solid var(--line);background:#fff;color:var(--green);border-radius:8px;padding:8px 10px;font:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
+.save-product:disabled{opacity:.55}
+@media(max-width:520px){.result-title{align-items:flex-start;flex-direction:column}}
