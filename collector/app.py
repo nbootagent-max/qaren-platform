@@ -259,13 +259,26 @@ def collect_one(connector_id: str):
                 mapping = {}
             elif config.get("provider") == "store_crawler":
                 store_url = safe_feed_url(config.get("store_url", ""))
-                catalog = api_get(client, "products", {
+                page_size = max(1, min(int(config.get("max_search_queries", 10)), 30))
+                catalog_params = {
                     "status": "eq.active",
                     "select": "id,name_ar,barcode,brand,model,status",
-                    "order": "updated_at.asc",
-                    "limit": str(max(1, min(int(config.get("max_search_queries", 10)), 30)))
-                })
+                    "order": "id.asc",
+                    "limit": str(page_size)
+                }
+                last_product_id = config.get("last_product_id")
+                if last_product_id:
+                    catalog_params["id"] = f"gt.{last_product_id}"
+                catalog = api_get(client, "products", catalog_params)
+                if not catalog and last_product_id:
+                    # Wrap to the beginning once the last page has been reached.
+                    config.pop("last_product_id", None)
+                    catalog_params.pop("id", None)
+                    catalog = api_get(client, "products", catalog_params)
                 items = crawl_store_products(store_url, config, catalog)
+                if catalog:
+                    config["last_product_id"] = catalog[-1]["id"]
+                    api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"config": config})
                 mapping = {}
             else:
                 feed_url = safe_feed_url(config.get("feed_url", ""))
