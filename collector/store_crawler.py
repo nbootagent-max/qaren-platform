@@ -222,12 +222,14 @@ def crawl_store_products(store_url: str, config: dict, products: list[dict]) -> 
     with httpx.Client(timeout=httpx.Timeout(18.0, connect=6.0), follow_redirects=False, trust_env=False) as client:
         try:
             status, robots_text, _ = _read(client, robots_url, host)
-            parser.parse(robots_text.splitlines() if status == 200 else [])
+            if status != 200 or not robots_text.strip():
+                raise ValueError("robots.txt غير متاح أو فارغ.")
+            parser.parse(robots_text.splitlines())
         except PermissionError:
             raise
-        except Exception:
-            # If robots.txt cannot be read, do not assume permission to crawl.
-            raise ValueError("تعذر قراءة robots.txt؛ لم يبدأ جامع الأسعار.")
+        except Exception as exc:
+            # Fail closed: an unavailable or unreadable robots.txt is not permission.
+            raise ValueError("تعذر قراءة robots.txt؛ لم يبدأ جامع الأسعار.") from exc
 
         if not parser.can_fetch(USER_AGENT, origin + "/"):
             raise PermissionError("سياسة robots.txt تمنع جامع قارن من زيارة المتجر.")
