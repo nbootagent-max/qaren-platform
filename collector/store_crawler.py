@@ -20,7 +20,7 @@ from food_filter import is_food_product
 
 USER_AGENT = "QarenPriceCollector/1.0 (+https://qaren.mzaiabot.bid/bot)"
 MAX_PAGE_BYTES = 1_500_000
-PRODUCT_PATH_RE = re.compile(r"/(?:product|products|item|items|p)/|/p\\d+(?:/|$)", re.I)
+PRODUCT_PATH_RE = re.compile(r"/(?:product|products|item|items|p)/|/p\d+(?:/|$)", re.I)
 
 
 class PageParser(HTMLParser):
