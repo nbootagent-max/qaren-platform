@@ -11,7 +11,7 @@ class StoreCrawlerTests(unittest.TestCase):
                     _robots_parser(status, body)
 
     def test_robots_parser_reads_explicit_allow_rules(self):
-        parser = _robots_parser(200, "User-agent: QarenPriceCollector\\nDisallow: /private/")
+        parser = _robots_parser(200, "User-agent: QarenPriceCollector\nDisallow: /private/")
         self.assertTrue(parser.can_fetch("QarenPriceCollector", "https://shop.example/products/milk"))
         self.assertFalse(parser.can_fetch("QarenPriceCollector", "https://shop.example/private/item"))
 
