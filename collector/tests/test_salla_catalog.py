@@ -13,7 +13,7 @@ class SallaCatalogTests(unittest.TestCase):
     def test_salla_product_link_is_discovered_from_catalog_page(self):
         parser = PageParser()
         parser.feed('<a href="/ar/soft-sugar-family/p544968054">سكر</a>')
-        links = _product_links(parser, "https://jomlah.app/ar", "jomlah.app", [])
+        links = _product_links(parser, "https://jomlah.app/ar", "jomlah.app", ["/products/", "/product/", "/p/"])
         self.assertEqual(links, ["https://jomlah.app/ar/soft-sugar-family/p544968054"])
 
     def test_salla_jsonld_product_offer_is_parsed(self):
