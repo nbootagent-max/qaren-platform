@@ -60,7 +60,7 @@ export function AdminDashboard() {
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [discoveryBusyStore, setDiscoveryBusyStore] = useState<string | null>(null);
-  const [discoveryReport, setDiscoveryReport] = useState<{ storeName: string; candidates: { kind: string; url: string; label: string; confidence: string; sample_count?: number }[]; diagnostics: { check: string; status: string; detail?: string }[]; notes: string[]; product_samples: { name: string; price: string; currency: string; gtin: string }[] } | null>(null);
+  const [discoveryReport, setDiscoveryReport] = useState<{ storeName: string; candidates: { kind: string; url: string; label: string; confidence: string; sample_count?: number }[]; diagnostics: { check: string; status: string; detail?: string }[]; notes: string[]; sitemap_url_count?: number; product_samples: { name: string; price: string; currency: string; gtin: string }[] } | null>(null);
 
   const loadDashboard = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
