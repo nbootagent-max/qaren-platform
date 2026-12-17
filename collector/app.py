@@ -13,6 +13,7 @@ import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from muwazin import extract_browse_products, normalize_barcode_result
+from store_crawler import crawl_store_products
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
 
@@ -255,6 +256,16 @@ def collect_one(connector_id: str):
         try:
             if config.get("provider") == "muwazin":
                 items = fetch_muwazin_items(client, connector, max_products=int(config.get("max_products_per_run", 20)))
+                mapping = {}
+            elif config.get("provider") == "store_crawler":
+                store_url = safe_feed_url(config.get("store_url", ""))
+                catalog = api_get(client, "products", {
+                    "status": "eq.active",
+                    "select": "id,name_ar,barcode,brand,model,status",
+                    "order": "updated_at.asc",
+                    "limit": str(max(1, min(int(config.get("max_search_queries", 10)), 30)))
+                })
+                items = crawl_store_products(store_url, config, catalog)
                 mapping = {}
             else:
                 feed_url = safe_feed_url(config.get("feed_url", ""))
