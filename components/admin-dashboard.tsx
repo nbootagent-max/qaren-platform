@@ -30,6 +30,7 @@ export function AdminDashboard() {
   const [accessMethod, setAccessMethod] = useState("official_api");
   const [feedUrl, setFeedUrl] = useState("");
   const [itemsPath, setItemsPath] = useState("products");
+  const [fieldMapping, setFieldMapping] = useState('{"external_id":"id","title":"name","product_url":"url","price":"price","barcode":"gtin","brand":"brand","model":"model","image_url":"image","currency":"currency","availability":"availability"}');
   const [counts, setCounts] = useState({ products: 0, listings: 0, connectors: 0 });
   const [storeName, setStoreName] = useState("");
   const [storeUrl, setStoreUrl] = useState("");
@@ -121,7 +122,9 @@ export function AdminDashboard() {
       const supabase = getSupabaseBrowserClient();
       const parsedFeed = new URL(feedUrl);
       if (parsedFeed.protocol !== "https:") throw new Error("يجب أن يكون رابط Feed آمناً باستخدام HTTPS.");
-      const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: accessMethod, status: "planned", min_interval_minutes: 360, max_interval_minutes: 1440, config: { feed_url: parsedFeed.toString(), items_path: itemsPath.trim() || "products" } });
+      let mapping: Record<string, string>;
+      try { mapping = JSON.parse(fieldMapping) as Record<string, string>; } catch { throw new Error("صيغة ربط الحقول JSON غير صحيحة."); }
+      const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: accessMethod, status: "planned", min_interval_minutes: 360, max_interval_minutes: 1440, config: { feed_url: parsedFeed.toString(), items_path: itemsPath.trim() || "products", field_mapping: mapping } });
       if (error) throw error;
       setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setMessage("تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
       await loadDashboard();
@@ -180,6 +183,7 @@ export function AdminDashboard() {
         <label>طريقة الوصول<select value={accessMethod} onChange={e=>setAccessMethod(e.target.value)}><option value="official_api">API رسمي</option><option value="merchant_feed">ملف Feed مصرح</option><option value="partner_api">واجهة شريك</option></select></label>
         <label>رابط Feed (HTTPS)<input type="url" value={feedUrl} onChange={e=>setFeedUrl(e.target.value)} placeholder="https://merchant.example/api/products" required/></label>
         <label>مسار مصفوفة المنتجات<input value={itemsPath} onChange={e=>setItemsPath(e.target.value)} placeholder="products أو data.items"/></label>
+        <label>ربط حقول JSON<textarea rows={4} value={fieldMapping} onChange={e=>setFieldMapping(e.target.value)} spellCheck={false}/></label>
         <button disabled={busy || !stores.some(s=>s.status==="active")}>تسجيل الموصل</button>
       </form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>المفتاح</th><th>المصدر</th><th>الحالة</th><th>الحد الأدنى</th><th>الحد الأقصى</th><th>إجراء</th></tr></thead><tbody>
