@@ -208,7 +208,7 @@ export function AdminDashboard() {
       }
       const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: selectedAccessMethod, status: "planned", min_interval_minutes: minInterval, max_interval_minutes: 1440, config });
       if (error) throw error;
-      setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setSourceProvider("json_feed"); setMessage(sourceProvider === "muwazin" ? "تم تسجيل موصل Muwazin بحالة مخطط. أضف MUWAZIN_API_KEY على الخادم واستخدم خطة مدفوعة قبل التشغيل التجاري، ثم فعّل الموصل." : "تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
+      setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setSourceProvider("json_feed"); setMessage(sourceProvider === "muwazin" ? "تم تسجيل موصل Muwazin بحالة مخطط. أضف MUWAZIN_API_KEY على الخادم واستخدم خطة مدفوعة قبل التشغيل التجاري، ثم فعّل الموصل." : sourceProvider === "store_crawler" ? "تم تسجيل جامع صفحات المتجر بحالة مخطط. راجع شروط المتجر واختبر القالب قبل التفعيل." : "تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
       await loadDashboard();
     } catch (error) { setMessage(error instanceof Error ? error.message : "تعذرت إضافة الموصل."); }
     finally { setBusy(false); }
@@ -380,7 +380,7 @@ export function AdminDashboard() {
       <form className="store-form" onSubmit={addConnector}>
         <label>المتجر<select value={connectorStore} onChange={e=>setConnectorStore(e.target.value)} required><option value="">اختر متجراً</option>{stores.filter(s=>s.status!=="archived").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
         <label>مفتاح الموصل<input value={connectorKey} onChange={e=>setConnectorKey(e.target.value)} placeholder="مثال: store_official_api" required/></label>
-        <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
+        <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="store_crawler">بحث وصفحات المتجر العامة</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
         {sourceProvider === "muwazin" ? (
           <p className="admin-footnote">هذا الموصل يستورد أول صفحة حتى 200 منتج من كتالوج Muwazin، ثم يحدّث الباركودات ويغذي كل متجر محلي يطابق رمز السلسلة (مثل panda وothaim). يتطلب MUWAZIN_API_KEY في ملف .env.collector. مفتاح التقييم يسمح بـ200 منتج تصفح إجمالاً للاختبار فقط؛ التشغيل التجاري يتطلب خطة مدفوعة.</p>
         ) : (
