@@ -14,6 +14,28 @@ type Job = {
   prices_changed: number; error_count: number; created_at: string;
 };
 
+
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (quoted && text[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = !quoted;
+    } else if (ch === "," && !quoted) { row.push(cell.trim()); cell = ""; }
+    else if ((ch === "\\n" || ch === "\\r") && !quoted) {
+      if (ch === "\\r" && text[i + 1] === "\\n") i++;
+      row.push(cell.trim()); cell = "";
+      if (row.some(value => value !== "")) rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  row.push(cell.trim());
+  if (row.some(value => value !== "")) rows.push(row);
+  return rows;
+}
+
 export function AdminDashboard() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -34,6 +56,9 @@ export function AdminDashboard() {
   const [counts, setCounts] = useState({ products: 0, listings: 0, connectors: 0 });
   const [storeName, setStoreName] = useState("");
   const [storeUrl, setStoreUrl] = useState("");
+  const [importStoreId, setImportStoreId] = useState("");
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
@@ -132,6 +157,81 @@ export function AdminDashboard() {
     finally { setBusy(false); }
   }
 
+
+  async function importProducts(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!importFile || !importStoreId) { setMessage("اختر المتجر وملف CSV أولاً."); return; }
+    setImportBusy(true); setMessage("");
+    let added = 0, skipped = 0, failed = 0;
+    try {
+      const rows = parseCsv((await importFile.text()).replace(/^\\uFEFF/, ""));
+      if (rows.length < 2) throw new Error("الملف فارغ أو لا يحتوي على صفوف منتجات.");
+      const headers = rows[0].map(h => h.toLowerCase().replace(/[\\s-]+/g, "_"));
+      const col = (...names: string[]) => headers.findIndex(h => names.includes(h));
+      const nameCol = col("name_ar", "name", "title", "product_name");
+      const urlCol = col("product_url", "url", "link");
+      const priceCol = col("price", "current_price");
+      const barcodeCol = col("barcode", "gtin", "ean", "upc");
+      const brandCol = col("brand", "maker");
+      const modelCol = col("model", "sku_model");
+      const imageCol = col("image_url", "image", "image_link");
+      if (nameCol < 0 || urlCol < 0 || priceCol < 0) throw new Error("الأعمدة المطلوبة: name_ar أو name، وproduct_url أو url، وprice.");
+      const supabase = getSupabaseBrowserClient();
+      for (const row of rows.slice(1)) {
+        try {
+          const name = row[nameCol]?.trim();
+          const productUrl = row[urlCol]?.trim();
+          const price = Number((row[priceCol] ?? "").replace(/[^0-9.]/g, ""));
+          const barcode = barcodeCol >= 0 ? row[barcodeCol]?.trim() : "";
+          if (!name || !productUrl || !Number.isFinite(price) || price <= 0) { skipped++; continue; }
+          const parsedUrl = new URL(productUrl);
+          if (parsedUrl.protocol !== "https:") { skipped++; continue; }
+          const normalized = name.toLocaleLowerCase("ar").replace(/\\s+/g, " ").trim();
+          let query = supabase.from("products").select("id").limit(1);
+          query = barcode ? query.eq("barcode", barcode) : query.eq("normalized_name", normalized);
+          const { data: found, error: findError } = await query;
+          if (findError) throw findError;
+          let productId = found?.[0]?.id;
+          if (!productId) {
+            const { data: created, error: createError } = await supabase.from("products").insert({
+              name_ar: name.slice(0, 250), barcode: barcode || null,
+              brand: brandCol >= 0 ? row[brandCol] || null : null,
+              model: modelCol >= 0 ? row[modelCol] || null : null,
+              image_url: imageCol >= 0 ? row[imageCol] || null : null,
+              normalized_name: normalized, status: "active"
+            }).select("id").single();
+            if (createError) throw createError;
+            productId = created.id;
+          }
+          const externalId = barcode || parsedUrl.toString();
+          const { data: listing, error: listingError } = await supabase.from("store_products").upsert({
+            store_id: importStoreId, product_id: productId, external_id: externalId,
+            title_at_store: name.slice(0, 250), product_url: parsedUrl.toString(),
+            image_url: imageCol >= 0 ? row[imageCol] || null : null,
+            currency: "SAR", availability: "unknown", is_verified_match: false,
+            match_method: "manual", match_confidence: 0.5, last_seen_at: new Date().toISOString(),
+            last_price_at: new Date().toISOString(), status: "active"
+          }, { onConflict: "store_id,external_id" }).select("id").single();
+          if (listingError) throw listingError;
+          const { data: latest, error: latestError } = await supabase.from("price_history").select("price").eq("store_product_id", listing.id).order("observed_at", { ascending: false }).limit(1);
+          if (latestError) throw latestError;
+          if (!latest?.length || Number(latest[0].price) !== price) {
+            const { error: priceError } = await supabase.from("price_history").insert({ store_product_id: listing.id, price, currency: "SAR", observed_at: new Date().toISOString(), source_reference: "admin_csv_import" });
+            if (priceError) throw priceError;
+          }
+          added++;
+        } catch (error) {
+          failed++;
+          console.error("CSV import row failed", error);
+        }
+      }
+      setMessage(`اكتمل الاستيراد: ${added} سجل ناجح، ${skipped} صف متجاوز، ${failed} أخطاء. المنتجات المستوردة لا تُعد مطابقة بين المتاجر تلقائياً إلا بعد تحقق الباركود أو المراجعة.`);
+      await loadDashboard();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "تعذر استيراد الملف.");
+    } finally { setImportBusy(false); }
+  }
+
   async function setConnectorStatus(connector: Connector, status: Connector["status"]) {
     const supabase = getSupabaseBrowserClient();
     const { error } = await supabase.from("store_connectors").update({ status }).eq("id", connector.id);
@@ -175,6 +275,16 @@ export function AdminDashboard() {
         {stores.map(store=><tr key={store.id}><td>{store.name_ar}</td><td><a href={store.website_url} target="_blank" rel="noreferrer">{store.website_url}</a></td><td><span className={store.status==="active"?"status-active":"status-muted"}>{store.status==="active"?"نشط":"مؤرشف"}</span></td><td>{store.last_successful_sync_at ? new Date(store.last_successful_sync_at).toLocaleString("ar-SA") : "لم تتم المزامنة"}</td><td><button className="admin-quiet" onClick={()=>toggleStore(store)}>{store.status==="active"?"أرشفة":"تفعيل"}</button></td></tr>)}
         {!stores.length && <tr><td colSpan={5}>لا توجد متاجر مسجلة. أضف أول متجر من النموذج أعلاه.</td></tr>}
       </tbody></table></div>
+    </section>
+
+    <section className="admin-panel"><div className="admin-panel-title"><div><h2>استيراد المنتجات والأسعار</h2><p>ارفع ملف CSV لكل متجر. استخدم الأعمدة الموضحة في نموذج CSV، وتُسجل الأسعار مع وقت الاستيراد.</p></div></div>
+      <form className="store-form" onSubmit={importProducts}>
+        <label>المتجر<select value={importStoreId} onChange={e=>setImportStoreId(e.target.value)} required><option value="">اختر المتجر</option>{stores.filter(s=>s.status==="active").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
+        <label>ملف المنتجات CSV<input type="file" accept=".csv,text/csv" onChange={e=>setImportFile(e.target.files?.[0] ?? null)} required/></label>
+        <button disabled={importBusy || !importFile || !importStoreId}>{importBusy ? "جارٍ الاستيراد…" : "استيراد المنتجات والأسعار"}</button>
+      </form>
+      <p className="admin-footnote">الحقول الإلزامية: name_ar أو name، وproduct_url أو url، وprice. الحقول الاختيارية: barcode، brand، model، image_url. الترميز UTF-8 والفاصل فاصلة. لا ترفع بيانات غير مصرح باستخدامها.</p>
+      <a className="admin-quiet" href="/qaren-products-template.csv" download>تحميل نموذج CSV</a>
     </section>
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>موصلات مصادر الأسعار</h2><p>سجّل نوع المصدر ومفتاح الموصل ومعدل التحديث. الموصل الجديد يبقى مخططاً حتى برمجة واختبار مصدره.</p></div></div>
       <form className="store-form" onSubmit={addConnector}>
