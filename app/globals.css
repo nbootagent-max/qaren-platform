@@ -4,3 +4,37 @@
 .search-area{max-width:570px}.search button:disabled{opacity:.65;cursor:wait}.search-message{font-size:13px;color:var(--muted);padding:10px 4px}.search-results{display:grid;gap:10px;margin-top:14px;max-height:390px;overflow:auto}.result-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:15px;display:grid;gap:7px;box-shadow:0 8px 25px #183b2808}.result-card>strong{font-size:15px}.result-card>small{color:var(--muted)}.listing{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;border-top:1px solid var(--line);padding-top:9px;font-size:12px}.listing b{color:var(--green);white-space:nowrap}.listing a{color:var(--green);white-space:nowrap}@media(max-width:500px){.listing{grid-template-columns:1fr auto}.listing a{grid-column:1/-1}}
 
 .price-observed{grid-column:1/-1;color:var(--muted);font-size:11px;padding-top:2px}
+
+
+/* Admin dashboard */
+.admin-shell{min-height:100vh;background:#f5f8f5;padding:28px max(calc((100vw - 1180px)/2),5%);color:var(--ink)}
+.admin-login{max-width:440px;margin:8vh auto;background:#fff;border:1px solid var(--line);border-radius:18px;padding:36px;box-shadow:0 20px 65px #163c2910}
+.admin-login h1,.admin-heading h1{font-size:34px;margin:8px 0}
+.admin-login>p,.admin-heading p,.admin-panel-title p{color:var(--muted);font-size:13px;line-height:1.9}
+.admin-kicker{color:var(--green);font-size:12px;font-weight:700;margin-top:28px}
+.admin-login form,.store-form{display:grid;gap:14px;margin-top:24px}
+.admin-login label,.store-form label{display:grid;gap:7px;font-size:12px;color:#5e6d64}
+.admin-login input,.store-form input{width:100%;border:1px solid var(--line);border-radius:9px;padding:13px;font:inherit;background:#fff}
+.admin-login form button,.store-form button{border:0;background:var(--green);color:#fff;border-radius:9px;padding:13px;font:inherit;cursor:pointer}
+.admin-login form button:disabled,.store-form button:disabled{opacity:.6}
+.admin-back{display:inline-block;margin-top:18px;color:var(--green);font-size:12px}
+.admin-message{background:#fff7e8;border:1px solid #f0dfbf;border-radius:9px;padding:11px 14px;color:#765b2e;font-size:13px}
+.admin-top,.admin-top>div,.admin-heading,.admin-panel-title{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.admin-top{padding-bottom:20px;border-bottom:1px solid var(--line)}
+.admin-top>div{font-size:13px;color:var(--muted)}
+.admin-heading{padding:35px 0 24px}
+.admin-heading .admin-kicker{margin:0}
+.admin-role,.status-active,.status-muted{font-size:11px;padding:6px 10px;border-radius:20px;background:#e8f3eb;color:#246347;white-space:nowrap}
+.status-muted{background:#f0f1ef;color:#68736c}
+.admin-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
+.admin-metrics article,.admin-panel{background:#fff;border:1px solid var(--line);border-radius:13px;padding:20px}
+.admin-metrics article{display:grid;gap:10px}.admin-metrics span{font-size:12px;color:var(--muted)}.admin-metrics b{font-size:28px;color:var(--green)}
+.admin-panel{margin:16px 0}.admin-panel h2{font-size:19px;margin:0}.admin-panel-title p{margin:5px 0}
+.store-form{grid-template-columns:1fr 1.4fr auto;align-items:end;margin-bottom:20px}
+.store-form button{white-space:nowrap}
+.admin-table-wrap{overflow:auto}.admin-table{width:100%;border-collapse:collapse;min-width:700px;text-align:right;font-size:12px}
+.admin-table th,.admin-table td{padding:13px 10px;border-top:1px solid var(--line);white-space:nowrap}
+.admin-table th{color:var(--muted);font-weight:600}.admin-table a{color:var(--green);max-width:220px;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:middle}
+.admin-quiet{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}
+.admin-footnote{font-size:11px;color:var(--muted);padding:10px}
+@media(max-width:760px){.admin-shell{padding:18px}.admin-metrics{grid-template-columns:repeat(2,1fr)}.store-form{grid-template-columns:1fr}.admin-heading{align-items:flex-start}.admin-panel{padding:15px}.admin-top>div>span{display:none}}
