@@ -185,7 +185,7 @@ export function AdminDashboard() {
       let minInterval = 360;
       if (sourceProvider === "muwazin") {
         if (!connectorKey.trim()) throw new Error("أدخل مفتاحاً للموصل مثل muwazin_catalog.");
-        config = { provider: "muwazin", max_products_per_run: 100 };
+        config = { provider: "muwazin", max_products_per_run: 20 };
         selectedAccessMethod = "official_api";
         minInterval = 1440;
       } else {
