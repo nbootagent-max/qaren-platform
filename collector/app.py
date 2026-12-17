@@ -4,28 +4,47 @@ from urllib.parse import quote, urlparse
 from ipaddress import ip_address
 import socket
 import logging
+from pathlib import Path
+from contextlib import asynccontextmanager
 
+from dotenv import load_dotenv
 import httpx
-from fastapi import FastAPI, Header, HTTPException
-from celery import Celery
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("qaren.collector")
 
 SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
-REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 WORKER_TOKEN = os.environ["WORKER_TOKEN"]
 REST = f"{SUPABASE_URL}/rest/v1"
 
-celery = Celery("qaren_collector", broker=REDIS_URL, backend=REDIS_URL)
-celery.conf.update(
-    timezone="Asia/Riyadh",
-    beat_schedule={"collect-active-connectors": {"task": "collector.collect_due", "schedule": 900.0}},
-    task_serializer="json", result_serializer="json", accept_content=["json"],
-)
+scheduler = AsyncIOScheduler(timezone="Asia/Riyadh")
 
-app = FastAPI(title="Qaren Price Collector", version="0.1.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    scheduler.add_job(
+        collect_due,
+        "interval",
+        seconds=60,
+        id="collect-active-connectors",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.start()
+    log.info("Price collection scheduler started")
+    try:
+        yield
+    finally:
+        if scheduler.running:
+            scheduler.shutdown(wait=False)
+            log.info("Price collection scheduler stopped")
+
+app = FastAPI(title="Qaren Price Collector", version="0.2.0", lifespan=lifespan)
 
 def headers(prefer: str | None = None):
     h = {"apikey": SUPABASE_SERVICE_ROLE_KEY, "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}", "Content-Type": "application/json"}
@@ -38,8 +57,8 @@ def api_get(client, table, params):
     r.raise_for_status()
     return r.json()
 
-def api_post(client, table, payload, prefer="return=representation"):
-    r = client.post(f"{REST}/{table}", json=payload, headers=headers(prefer))
+def api_post(client, table, payload, prefer="return=representation", params=None):
+    r = client.post(f"{REST}/{table}", params=params, json=payload, headers=headers(prefer))
     r.raise_for_status()
     return r.json()
 
@@ -148,10 +167,10 @@ def collect_one(connector_id: str):
                         "store_id": connector["store_id"], "product_id": product_id, "external_id": str(external_id),
                         "title_at_store": str(title)[:250], "product_url": product_url, "image_url": mapped(item, mapping, "image_url"),
                         "currency": currency, "availability": str(availability), "is_verified_match": verified,
-                        "match_method": "barcode" if verified else "unverified_draft", "match_confidence": 1 if verified else 0,
+                        "match_method": "barcode" if verified else None, "match_confidence": 1 if verified else 0,
                         "last_seen_at": datetime.now(timezone.utc).isoformat(), "last_price_at": datetime.now(timezone.utc).isoformat(),
                         "status": "active" if verified else "draft"
-                    }, prefer="resolution=merge-duplicates,return=representation")
+                    }, prefer="resolution=merge-duplicates,return=representation", params={"on_conflict": "store_id,external_id"})
                     listing_id = listing[0]["id"]
                     latest = api_get(client, "price_history", {"store_product_id": f"eq.{listing_id}", "select": "price", "order": "observed_at.desc", "limit": "1"})
                     if not latest or float(latest[0]["price"]) != price:
@@ -174,31 +193,43 @@ def collect_one(connector_id: str):
             log_sync(client, job_id, connector["store_id"], "error", "فشلت مزامنة مصدر الأسعار", {"error": str(exc)[:1000]})
             raise
 
-@celery.task(name="collector.collect_connector")
-def collect_connector(connector_id: str):
-    return collect_one(connector_id)
+def connector_is_due(item, now=None):
+    now = now or datetime.now(timezone.utc)
+    last = item.get("last_attempt_at") or item.get("last_success_at")
+    if not last:
+        return True
+    last_at = datetime.fromisoformat(last.replace("Z", "+00:00"))
+    return now - last_at >= timedelta(minutes=int(item["min_interval_minutes"]))
 
-@celery.task(name="collector.collect_due")
+
 def collect_due():
     now = datetime.now(timezone.utc)
     with httpx.Client(timeout=20) as client:
         connectors = api_get(client, "store_connectors", {"status": "eq.active", "select": "id,min_interval_minutes,last_attempt_at,last_success_at", "limit": "200"})
-    queued = 0
+    attempted = succeeded = failed = 0
     for item in connectors:
-        last = item.get("last_attempt_at") or item.get("last_success_at")
-        due = not last or now - datetime.fromisoformat(last.replace("Z", "+00:00")) >= timedelta(minutes=int(item["min_interval_minutes"]))
-        if due:
-            collect_connector.delay(item["id"])
-            queued += 1
-    return {"queued": queued}
+        if connector_is_due(item, now):
+            attempted += 1
+            try:
+                result = collect_one(item["id"])
+                if result.get("status") in ("succeeded", "partial"):
+                    succeeded += 1
+                elif result.get("skipped"):
+                    continue
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+                log.exception("Scheduled collection failed for connector %s", item["id"])
+    return {"attempted": attempted, "succeeded": succeeded, "failed": failed}
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "qaren-collector"}
+    return {"status": "ok", "service": "qaren-collector", "scheduler_running": scheduler.running}
 
-@app.post("/collect/{connector_id}")
-def manual_collect(connector_id: str, x_worker_token: str | None = Header(default=None)):
+@app.post("/collect/{connector_id}", status_code=202)
+def manual_collect(connector_id: str, background_tasks: BackgroundTasks, x_worker_token: str | None = Header(default=None)):
     if not x_worker_token or x_worker_token != WORKER_TOKEN:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    task = collect_connector.delay(connector_id)
-    return {"queued": True, "task_id": task.id}
+    background_tasks.add_task(collect_one, connector_id)
+    return {"queued": True, "connector_id": connector_id}
