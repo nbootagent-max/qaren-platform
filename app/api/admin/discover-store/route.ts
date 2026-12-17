@@ -1,7 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import type { Database } from "@/types/database";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,10 +19,10 @@ export async function POST(request: Request) {
     }
 
     const cookieStore = await cookies();
-    const supabase = createServerClient<Database>(supabaseUrl, publishableKey, {
+    const supabase = createServerClient(supabaseUrl, publishableKey, {
       cookies: {
         getAll() { return cookieStore.getAll(); },
-        setAll(values) {
+        setAll(values: Array<{ name: string; value: string; options?: Parameters<typeof cookieStore.set>[2] }>) {
           try {
             values.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
           } catch {
