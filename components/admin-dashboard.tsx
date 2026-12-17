@@ -101,19 +101,50 @@ export function AdminDashboard() {
   }
 
   async function addStore(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setMessage("");
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
     try {
       const supabase = getSupabaseBrowserClient();
-      const url = new URL(storeUrl);
-      const slug = url.hostname.replace(/^www\\./, "").replace(/[^a-z0-9]+/gi, "-").toLowerCase();
-      const { error } = await supabase.from("stores").insert({
-        name_ar: storeName.trim(), slug, website_url: url.toString(), status: "active", currency: "SAR", country_code: "SA",
+      const parsedUrl = new URL(storeUrl.trim());
+      if (!["https:", "http:"].includes(parsedUrl.protocol) || !parsedUrl.hostname || parsedUrl.username || parsedUrl.password) {
+        throw new Error("أدخل رابط متجر صحيحاً يبدأ بـ https:// أو http:// ومن دون بيانات دخول.");
+      }
+      const normalizedHost = (hostname: string) => hostname.toLowerCase().replace(/^www\\./, "");
+      const host = normalizedHost(parsedUrl.hostname);
+      const { data: existingStores, error: lookupError } = await supabase
+        .from("stores").select("id,website_url").limit(500);
+      if (lookupError) throw lookupError;
+      const existing = (existingStores ?? []).find((store: { id: string; website_url: string }) => {
+        try { return normalizedHost(new URL(store.website_url).hostname) === host; }
+        catch { return false; }
       });
-      if (error) throw error;
-      setStoreName(""); setStoreUrl(""); setMessage("تمت إضافة المتجر.");
+      if (existing) {
+        const { error } = await supabase.from("stores").update({
+          name_ar: storeName.trim(), website_url: parsedUrl.toString(), currency: "SAR", country_code: "SA",
+        }).eq("id", existing.id).select("id").single();
+        if (error) throw error;
+        setMessage("هذا المتجر مسجل مسبقاً؛ تم تحديث بياناته. بقي ربط مصدر الأسعار واختباره.");
+      } else {
+        const slug = host.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+        const { error } = await supabase.from("stores").insert({
+          name_ar: storeName.trim(), slug, website_url: parsedUrl.toString(),
+          status: "draft", currency: "SAR", country_code: "SA",
+        }).select("id").single();
+        if (error) {
+          if (error.code === "23505") throw new Error("تعذرت الإضافة لأن رمز المتجر مستخدم مسبقاً. حدّث قائمة المتاجر أو راجع المتجر المسجل.");
+          throw error;
+        }
+        setMessage("تم حفظ المتجر كمسودة. لن يظهر للزوار ولن تُعرض له أسعار حتى ينجح ربط مصدر البيانات.");
+      }
+      setStoreName("");
+      setStoreUrl("");
       await loadDashboard();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "تعذرت إضافة المتجر."); }
-    finally { setBusy(false); }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "تعذرت إضافة المتجر. تحقق من صلاحيات المدير واتصال Supabase.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function addConnector(event: FormEvent<HTMLFormElement>) {
