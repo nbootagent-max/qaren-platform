@@ -24,8 +24,8 @@ function parseCsv(text: string): string[][] {
       if (quoted && text[i + 1] === '"') { cell += '"'; i++; }
       else quoted = !quoted;
     } else if (ch === "," && !quoted) { row.push(cell.trim()); cell = ""; }
-    else if ((ch === "\\n" || ch === "\\r") && !quoted) {
-      if (ch === "\\r" && text[i + 1] === "\\n") i++;
+    else if ((ch === "\n" || ch === "\r") && !quoted) {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
       row.push(cell.trim()); cell = "";
       if (row.some(value => value !== "")) rows.push(row);
       row = [];
@@ -164,9 +164,9 @@ export function AdminDashboard() {
     setImportBusy(true); setMessage("");
     let added = 0, skipped = 0, failed = 0;
     try {
-      const rows = parseCsv((await importFile.text()).replace(/^\\uFEFF/, ""));
+      const rows = parseCsv((await importFile.text()).replace(/^\uFEFF/, ""));
       if (rows.length < 2) throw new Error("الملف فارغ أو لا يحتوي على صفوف منتجات.");
-      const headers = rows[0].map(h => h.toLowerCase().replace(/[\\s-]+/g, "_"));
+      const headers = rows[0].map(h => h.toLowerCase().replace(/[\s-]+/g, "_"));
       const col = (...names: string[]) => headers.findIndex(h => names.includes(h));
       const nameCol = col("name_ar", "name", "title", "product_name");
       const urlCol = col("product_url", "url", "link");
@@ -186,7 +186,7 @@ export function AdminDashboard() {
           if (!name || !productUrl || !Number.isFinite(price) || price <= 0) { skipped++; continue; }
           const parsedUrl = new URL(productUrl);
           if (parsedUrl.protocol !== "https:") { skipped++; continue; }
-          const normalized = name.toLocaleLowerCase("ar").replace(/\\s+/g, " ").trim();
+          const normalized = name.toLocaleLowerCase("ar").replace(/\s+/g, " ").trim();
           let query = supabase.from("products").select("id").limit(1);
           query = barcode ? query.eq("barcode", barcode) : query.eq("normalized_name", normalized);
           const { data: found, error: findError } = await query;
