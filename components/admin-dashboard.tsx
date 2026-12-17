@@ -383,6 +383,12 @@ export function AdminDashboard() {
         <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="store_crawler">بحث وصفحات المتجر العامة</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
         {sourceProvider === "muwazin" ? (
           <p className="admin-footnote">هذا الموصل يستورد أول صفحة حتى 200 منتج من كتالوج Muwazin، ثم يحدّث الباركودات ويغذي كل متجر محلي يطابق رمز السلسلة (مثل panda وothaim). يتطلب MUWAZIN_API_KEY في ملف .env.collector. مفتاح التقييم يسمح بـ200 منتج تصفح إجمالاً للاختبار فقط؛ التشغيل التجاري يتطلب خطة مدفوعة.</p>
+        ) : sourceProvider === "store_crawler" ? (
+          <>
+            <label>قالب رابط البحث داخل المتجر<input value={searchTemplate} onChange={e=>setSearchTemplate(e.target.value)} placeholder="/search?q={query}" required/></label>
+            <label>مسارات صفحات المنتج (افصل بينها بفواصل)<input value={productPatterns} onChange={e=>setProductPatterns(e.target.value)} placeholder="/products/,/product/,/p/"/></label>
+            <p className="admin-footnote">يبحث في المتجر باستخدام اسم المنتج أو الباركود، ثم يزور صفحات المنتج العامة ويقرأ بيانات السعر المنظمة. القالب يدعم {"{query}"} و{"{barcode}"}؛ مثال /search?q={"{query}"}. يلتزم robots.txt ويوقف المصدر عند الحظر أو حد الطلبات. يلزم الإذن وشروط استخدام المتجر.</p>
+          </>
         ) : (
           <>
             <label>طريقة الوصول<select value={accessMethod} onChange={e=>setAccessMethod(e.target.value)}><option value="official_api">API رسمي</option><option value="merchant_feed">ملف Feed مصرح</option><option value="affiliate_feed">Feed شريك/عمولة</option></select></label>
