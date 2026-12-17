@@ -6,7 +6,7 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-only-placeholder")
 os.environ.setdefault("WORKER_TOKEN", "test-only-placeholder")
 
-from app import connector_is_due, get_path, mapped, safe_feed_url
+from app import connector_is_due, get_path, mapped, safe_feed_url, store_allows_collection
 
 
 class CollectorHelpersTest(unittest.TestCase):
@@ -26,6 +26,13 @@ class CollectorHelpersTest(unittest.TestCase):
     def test_rejects_localhost_feed(self):
         with self.assertRaises(ValueError):
             safe_feed_url("https://127.0.0.1/feed.json")
+
+    def test_draft_store_can_sync_before_public_activation(self):
+        self.assertTrue(store_allows_collection("draft"))
+        self.assertTrue(store_allows_collection("active"))
+
+    def test_archived_store_cannot_sync(self):
+        self.assertFalse(store_allows_collection("archived"))
 
     def test_connector_without_previous_run_is_due(self):
         self.assertTrue(connector_is_due({"min_interval_minutes": 60}))
