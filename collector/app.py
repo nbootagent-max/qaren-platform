@@ -96,6 +96,7 @@ def collect_one(connector_id: str):
         if not store_rows or store_rows[0]["status"] != "active":
             raise ValueError("المتجر غير نشط أو غير موجود.")
         config = connector.get("config") or {}
+        api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"last_attempt_at": datetime.now(timezone.utc).isoformat()})
         feed_url = safe_feed_url(config.get("feed_url", ""))
         secret_name = "CONNECTOR_" + "".join(ch if ch.isalnum() else "_" for ch in connector["connector_key"].upper()) + "_TOKEN"
         token = os.getenv(secret_name)
@@ -128,9 +129,11 @@ def collect_one(connector_id: str):
                     safe_feed_url(product_url)
                     product_rows = []
                     if barcode:
-                        product_rows = api_get(client, "products", {"barcode": f"eq.{barcode}", "status": "eq.active", "select": "id,barcode", "limit": "2"})
-                    verified = len(product_rows) == 1
-                    if verified:
+                        product_rows = api_get(client, "products", {"barcode": f"eq.{barcode}", "select": "id,status", "limit": "2"}) if barcode else []
+                    if len(product_rows) > 1:
+                        raise ValueError("الباركود مرتبط بأكثر من منتج؛ يلزم تدقيق المطابقة يدوياً.")
+                    verified = len(product_rows) == 1 and product_rows[0]["status"] == "active"
+                    if product_rows:
                         product_id = product_rows[0]["id"]
                     else:
                         draft = api_post(client, "products", {"name_ar": str(title)[:250], "barcode": str(barcode) if barcode else None, "brand": mapped(item, mapping, "brand"), "model": mapped(item, mapping, "model"), "status": "draft", "normalized_name": str(title).strip().lower()})
