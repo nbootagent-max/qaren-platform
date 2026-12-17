@@ -13,7 +13,7 @@ import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from muwazin import extract_browse_products, normalize_barcode_result
-from store_crawler import crawl_store_products
+from store_crawler import crawl_store_products, crawl_store_catalog
 from food_filter import is_food_product
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
@@ -262,6 +262,18 @@ def collect_one(connector_id: str):
             if config.get("provider") == "muwazin":
                 items = fetch_muwazin_items(client, connector, max_products=int(config.get("max_products_per_run", 20)))
                 mapping = {}
+            elif config.get("provider") == "store_catalog_crawler":
+                store_url = safe_feed_url(config.get("store_url", ""))
+                catalog_result = crawl_store_catalog(store_url, config)
+                items = catalog_result["items"]
+                if catalog_result["done"]:
+                    config["catalog_complete"] = True
+                    config.pop("catalog_offset", None)
+                else:
+                    config["catalog_complete"] = False
+                    config["catalog_offset"] = catalog_result["next_offset"]
+                api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"config": config})
+                mapping = {}
             elif config.get("provider") == "store_crawler":
                 store_url = safe_feed_url(config.get("store_url", ""))
                 page_size = max(1, min(int(config.get("max_search_queries", 10)), 30))
@@ -276,7 +288,6 @@ def collect_one(connector_id: str):
                     catalog_params["id"] = f"gt.{last_product_id}"
                 catalog = api_get(client, "products", catalog_params)
                 if not catalog and last_product_id:
-                    # Wrap to the beginning once the last page has been reached.
                     config.pop("last_product_id", None)
                     catalog_params.pop("id", None)
                     catalog = api_get(client, "products", catalog_params)
