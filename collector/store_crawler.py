@@ -246,7 +246,7 @@ def crawl_store_catalog(store_url: str, config: dict) -> dict:
         parser = _robots_parser(status, robots_text)
         parser.set_url(robots_url)
 
-        declared = re.findall(r"(?im)^\\s*sitemap:\\s*(\\S+)", robots_text)
+        declared = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots_text)
         pending = declared[:max_sitemaps] if declared else [origin + "/sitemap.xml"]
         visited_sitemaps: set[str] = set()
         product_urls: list[str] = []
