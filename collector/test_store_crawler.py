@@ -1,9 +1,20 @@
 import unittest
 
-from store_crawler import PageParser, _products, _product_links
+from store_crawler import PageParser, _products, _product_links, _robots_parser
 
 
 class StoreCrawlerTests(unittest.TestCase):
+    def test_robots_parser_rejects_missing_or_empty_file(self):
+        for status, body in ((404, ""), (503, "temporarily unavailable"), (200, "")):
+            with self.subTest(status=status, body=body):
+                with self.assertRaises(ValueError):
+                    _robots_parser(status, body)
+
+    def test_robots_parser_reads_explicit_allow_rules(self):
+        parser = _robots_parser(200, "User-agent: QarenPriceCollector\nDisallow: /private/")
+        self.assertTrue(parser.can_fetch("QarenPriceCollector", "https://shop.example/products/milk"))
+        self.assertFalse(parser.can_fetch("QarenPriceCollector", "https://shop.example/private/item"))
+
     def test_extracts_product_offer_jsonld(self):
         parser = PageParser()
         parser.feed("""

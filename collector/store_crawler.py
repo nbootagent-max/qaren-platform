@@ -16,6 +16,7 @@ from urllib.parse import quote, urljoin, urlparse, urlunparse
 from xml.etree import ElementTree
 
 import httpx
+from food_filter import is_food_product
 
 USER_AGENT = "QarenPriceCollector/1.0 (+https://qaren.mzaiabot.bid/bot)"
 MAX_PAGE_BYTES = 1_500_000
@@ -93,6 +94,15 @@ def _read(client: httpx.Client, url: str, host: str) -> tuple[int, str, str]:
                 raise ValueError("تجاوزت الصفحة الحد المسموح لحجم الاستجابة.")
             chunks.append(chunk)
         return response.status_code, b"".join(chunks).decode(response.encoding or "utf-8", errors="replace"), response.headers.get("content-type", "")
+
+
+def _robots_parser(status: int, robots_text: str) -> RobotFileParser:
+    """Fail closed unless a readable, non-empty robots.txt was returned."""
+    if status != 200 or not robots_text.strip():
+        raise ValueError("robots.txt غير متاح أو فارغ.")
+    parser = RobotFileParser()
+    parser.parse(robots_text.splitlines())
+    return parser
 
 
 def _nodes(value):
@@ -221,12 +231,13 @@ def crawl_store_products(store_url: str, config: dict, products: list[dict]) -> 
     with httpx.Client(timeout=httpx.Timeout(18.0, connect=6.0), follow_redirects=False, trust_env=False) as client:
         try:
             status, robots_text, _ = _read(client, robots_url, host)
-            parser.parse(robots_text.splitlines() if status == 200 else [])
+            parser = _robots_parser(status, robots_text)
+            parser.set_url(robots_url)
         except PermissionError:
             raise
-        except Exception:
-            # If robots.txt cannot be read, do not assume permission to crawl.
-            raise ValueError("تعذر قراءة robots.txt؛ لم يبدأ جامع الأسعار.")
+        except Exception as exc:
+            # Fail closed: an unavailable or unreadable robots.txt is not permission.
+            raise ValueError("تعذر قراءة robots.txt؛ لم يبدأ جامع الأسعار.") from exc
 
         if not parser.can_fetch(USER_AGENT, origin + "/"):
             raise PermissionError("سياسة robots.txt تمنع جامع قارن من زيارة المتجر.")
@@ -288,7 +299,7 @@ def crawl_store_products(store_url: str, config: dict, products: list[dict]) -> 
             page_parser.feed(html)
             for item in _products(page_parser, page_url):
                 _same_host_url(item["product_url"], host)
-                if item["title"]:
+                if item["title"] and is_food_product(item["title"], item.get("category")):
                     results[item["product_url"]] = item
             time.sleep(delay)
 

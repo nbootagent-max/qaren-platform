@@ -14,6 +14,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from muwazin import extract_browse_products, normalize_barcode_result
 from store_crawler import crawl_store_products
+from food_filter import is_food_product
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
 
@@ -191,6 +192,10 @@ def fetch_muwazin_items(client, connector, max_products=20):
                 if not page and next_cursor:
                     raise ValueError("أعاد Muwazin صفحة كتالوج فارغة مع مؤشر متابعة؛ أوقفنا الاستيراد لتجنب حلقة لا نهائية.")
                 for provider_product in page:
+                    provider_name = provider_product.get("name") or {}
+                    provider_title = provider_name.get("ar") or provider_name.get("en") if isinstance(provider_name, dict) else str(provider_name or "")
+                    if not is_food_product(provider_title, provider_product.get("category")):
+                        continue
                     barcode = str(provider_product.get("barcode") or "").strip()
                     if not barcode:
                         continue
@@ -295,6 +300,9 @@ def collect_one(connector_id: str):
                 try:
                     external_id = mapped(item, mapping, "external_id")
                     title = mapped(item, mapping, "title")
+                    category = mapped(item, mapping, "category")
+                    if not is_food_product(title, category):
+                        continue
                     product_url = mapped(item, mapping, "product_url")
                     price = mapped(item, mapping, "price")
                     barcode = mapped(item, mapping, "barcode")
