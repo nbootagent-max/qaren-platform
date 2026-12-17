@@ -13,7 +13,15 @@ py -m pip install -r collector\requirements.txt
 Copy-Item .env.collector.example .env.collector
 ```
 
-افتح ملف `.env.collector` في جذر المشروع وأدخل `SUPABASE_SERVICE_ROLE_KEY` و`WORKER_TOKEN` محلياً. لا ترفع هذا الملف إلى Git.
+افتح ملف `.env.collector` في جذر المشروع وأدخل `SUPABASE_SERVICE_ROLE_KEY` محلياً. لا ترفع هذا الملف إلى Git.
+
+لإنشاء رمز آمن ومزامنته بين Windows وCloudflare Worker، شغّل من جذر المشروع بعد تسجيل الدخول إلى Wrangler:
+
+```powershell
+.\\scripts\\configure-collector-token.ps1
+```
+
+ينشئ السكربت رمزاً عشوائياً، ويحفظه في `.env.collector` باسم `WORKER_TOKEN`، ويرفع القيمة نفسها إلى Worker كسِر باسم `COLLECTOR_WORKER_TOKEN` دون طباعتها. لا تشارك الرمز ولا تضعه في Git أو المتصفح.
 
 شغّل الخدمة من مجلد `collector`:
 
@@ -34,7 +42,7 @@ py -m uvicorn app:app --host 127.0.0.1 --port 8088
 ## فحص مصادر الأسعار من لوحة الإدارة
 
 - شغّل جامع الأسعار محلياً على Windows أولاً.
-- في ملف `.env.local` بجذر المشروع (خادم Next.js) أضف `COLLECTOR_URL=http://127.0.0.1:8088` و`COLLECTOR_WORKER_TOKEN` بنفس قيمة `WORKER_TOKEN` الموجودة في `.env.collector`.
+- في بيئة Cloudflare Worker، `COLLECTOR_URL` مضبوط على `https://api-qaren.mzaiabot.bid`، و`COLLECTOR_WORKER_TOKEN` يُضبط بالسكربت أعلاه. محلياً، في ملف `.env.local` بجذر المشروع أضف `COLLECTOR_URL=http://127.0.0.1:8088` و`COLLECTOR_WORKER_TOKEN` بنفس قيمة `WORKER_TOKEN` الموجودة في `.env.collector` إذا كنت تستخدم لوحة الإدارة من Next.js محلياً.
 - أعد تشغيل `npm run dev`، ثم افتح لوحة الإدارة واضغط «فحص مصادر الأسعار» بجانب المتجر.
 - الفحص يقرأ الصفحة الرئيسية و`robots.txt` وخرائط الموقع، ويبحث عن RSS/Atom/JSON feeds وبيانات Schema.org Product/Offer. يعرض عينات الأسعار المنظمة للمراجعة فقط.
 - الفحص لا ينشئ موصلاً ولا يفعّل جمع الأسعار تلقائياً. يجب التحقق من شروط المتجر والإذن أولاً، ثم إعداد Feed/API معتمد.
