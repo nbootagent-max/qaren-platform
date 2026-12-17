@@ -8,3 +8,8 @@ out
 *.log
 
 .env.collector
+
+__pycache__/
+*.py[cod]
+.venv/
+collector/.venv/
