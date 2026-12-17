@@ -6,12 +6,13 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 type Product = { id: string; name_ar: string; brand: string | null; image_url: string | null };
 type Listing = { id: string; product_id: string; title_at_store: string; product_url: string; stores: { name_ar: string } | { name_ar: string }[] | null };
 type Price = { store_product_id: string; price: number; observed_at: string };
+type SearchListing = Omit<Listing, "stores"> & { stores: { name_ar: string } | null; price?: number; observedAt?: string };
 
 export function ProductSearch() {
   const [term, setTerm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [results, setResults] = useState<Array<{ product: Product; listings: Array<Listing & { price?: number; observedAt?: string }> }>>([]);
+  const [results, setResults] = useState<Array<{ product: Product; listings: SearchListing[] }>>([]);
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -39,7 +40,7 @@ export function ProductSearch() {
       if (priceError) throw priceError;
       const latest = new Map<string, Price>();
       for (const price of (prices ?? []) as Price[]) if (!latest.has(price.store_product_id)) latest.set(price.store_product_id, price);
-      setResults(products.map((product) => ({ product, listings: (listings ?? []).filter((l) => l.product_id === product.id).map((l) => ({ ...l, stores: Array.isArray(l.stores) ? l.stores[0] : l.stores, price: latest.get(l.id)?.price, observedAt: latest.get(l.id)?.observed_at })) })));
+      setResults(products.map((product) => ({ product, listings: (listings ?? []).filter((l) => l.product_id === product.id).map((l) => ({ ...l, stores: Array.isArray(l.stores) ? (l.stores[0] ?? null) : l.stores, price: latest.get(l.id)?.price, observedAt: latest.get(l.id)?.observed_at })) })));
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر إكمال البحث حالياً."); }
     finally { setBusy(false); }
   }
