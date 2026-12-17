@@ -126,19 +126,50 @@ export function AdminDashboard() {
   }
 
   async function addStore(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setMessage("");
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
     try {
       const supabase = getSupabaseBrowserClient();
-      const url = new URL(storeUrl);
-      const slug = url.hostname.replace(/^www\\./, "").replace(/[^a-z0-9]+/gi, "-").toLowerCase();
-      const { error } = await supabase.from("stores").insert({
-        name_ar: storeName.trim(), slug, website_url: url.toString(), status: "active", currency: "SAR", country_code: "SA",
+      const parsedUrl = new URL(storeUrl.trim());
+      if (!["https:", "http:"].includes(parsedUrl.protocol) || !parsedUrl.hostname || parsedUrl.username || parsedUrl.password) {
+        throw new Error("أدخل رابط متجر صحيحاً يبدأ بـ https:// أو http:// ومن دون بيانات دخول.");
+      }
+      const normalizedHost = (hostname: string) => hostname.toLowerCase().replace(/^www\./, "");
+      const host = normalizedHost(parsedUrl.hostname);
+      const { data: existingStores, error: lookupError } = await supabase
+        .from("stores").select("id,website_url").limit(500);
+      if (lookupError) throw lookupError;
+      const existing = (existingStores ?? []).find((store: { id: string; website_url: string }) => {
+        try { return normalizedHost(new URL(store.website_url).hostname) === host; }
+        catch { return false; }
       });
-      if (error) throw error;
-      setStoreName(""); setStoreUrl(""); setMessage("تمت إضافة المتجر.");
+      if (existing) {
+        const { error } = await supabase.from("stores").update({
+          name_ar: storeName.trim(), website_url: parsedUrl.toString(), currency: "SAR", country_code: "SA",
+        }).eq("id", existing.id).select("id").single();
+        if (error) throw error;
+        setMessage("هذا المتجر مسجل مسبقاً؛ تم تحديث بياناته. بقي ربط مصدر الأسعار واختباره.");
+      } else {
+        const slug = host.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+        const { error } = await supabase.from("stores").insert({
+          name_ar: storeName.trim(), slug, website_url: parsedUrl.toString(),
+          status: "draft", currency: "SAR", country_code: "SA",
+        }).select("id").single();
+        if (error) {
+          if (error.code === "23505") throw new Error("تعذرت الإضافة لأن رمز المتجر مستخدم مسبقاً. حدّث قائمة المتاجر أو راجع المتجر المسجل.");
+          throw error;
+        }
+        setMessage("تم حفظ المتجر كمسودة. يمكنك ربط مصدر الأسعار واختباره قبل إظهاره للزوار.");
+      }
+      setStoreName("");
+      setStoreUrl("");
       await loadDashboard();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "تعذرت إضافة المتجر."); }
-    finally { setBusy(false); }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "تعذرت إضافة المتجر. تحقق من صلاحيات المدير واتصال Supabase.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function addConnector(event: FormEvent<HTMLFormElement>) {
@@ -272,14 +303,14 @@ export function AdminDashboard() {
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>المتاجر</h2><p>أضف المتاجر التي ستُربط لاحقاً بمصادر أسعار موثوقة.</p></div></div>
       <form className="store-form" onSubmit={addStore}><label>اسم المتجر<input value={storeName} onChange={e=>setStoreName(e.target.value)} placeholder="مثال: متجر تجريبي" required/></label><label>رابط الموقع<input type="url" value={storeUrl} onChange={e=>setStoreUrl(e.target.value)} placeholder="https://example.com" required/></label><button disabled={busy}>إضافة متجر</button></form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>الموقع</th><th>الحالة</th><th>آخر مزامنة ناجحة</th><th>إجراء</th></tr></thead><tbody>
-        {stores.map(store=><tr key={store.id}><td>{store.name_ar}</td><td><a href={store.website_url} target="_blank" rel="noreferrer">{store.website_url}</a></td><td><span className={store.status==="active"?"status-active":"status-muted"}>{store.status==="active"?"نشط":"مؤرشف"}</span></td><td>{store.last_successful_sync_at ? new Date(store.last_successful_sync_at).toLocaleString("ar-SA") : "لم تتم المزامنة"}</td><td><button className="admin-quiet" onClick={()=>toggleStore(store)}>{store.status==="active"?"أرشفة":"تفعيل"}</button></td></tr>)}
+        {stores.map(store=><tr key={store.id}><td>{store.name_ar}</td><td><a href={store.website_url} target="_blank" rel="noreferrer">{store.website_url}</a></td><td><span className={store.status==="active"?"status-active":"status-muted"}>{store.status==="active"?"نشط":store.status==="draft"?"قيد الإعداد":"مؤرشف"}</span></td><td>{store.last_successful_sync_at ? new Date(store.last_successful_sync_at).toLocaleString("ar-SA") : "لم تتم المزامنة"}</td><td><button className="admin-quiet" onClick={()=>toggleStore(store)}>{store.status==="active"?"أرشفة":store.status==="draft"?"تفعيل":"إعادة تفعيل"}</button></td></tr>)}
         {!stores.length && <tr><td colSpan={5}>لا توجد متاجر مسجلة. أضف أول متجر من النموذج أعلاه.</td></tr>}
       </tbody></table></div>
     </section>
 
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>استيراد المنتجات والأسعار</h2><p>ارفع ملف CSV لكل متجر. استخدم الأعمدة الموضحة في نموذج CSV، وتُسجل الأسعار مع وقت الاستيراد.</p></div></div>
       <form className="store-form" onSubmit={importProducts}>
-        <label>المتجر<select value={importStoreId} onChange={e=>setImportStoreId(e.target.value)} required><option value="">اختر المتجر</option>{stores.filter(s=>s.status==="active").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
+        <label>المتجر<select value={importStoreId} onChange={e=>setImportStoreId(e.target.value)} required><option value="">اختر المتجر</option>{stores.filter(s=>s.status!=="archived").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
         <label>ملف المنتجات CSV<input type="file" accept=".csv,text/csv" onChange={e=>setImportFile(e.target.files?.[0] ?? null)} required/></label>
         <button disabled={importBusy || !importFile || !importStoreId}>{importBusy ? "جارٍ الاستيراد…" : "استيراد المنتجات والأسعار"}</button>
       </form>
@@ -288,13 +319,13 @@ export function AdminDashboard() {
     </section>
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>موصلات مصادر الأسعار</h2><p>سجّل نوع المصدر ومفتاح الموصل ومعدل التحديث. الموصل الجديد يبقى مخططاً حتى برمجة واختبار مصدره.</p></div></div>
       <form className="store-form" onSubmit={addConnector}>
-        <label>المتجر<select value={connectorStore} onChange={e=>setConnectorStore(e.target.value)} required><option value="">اختر متجراً</option>{stores.filter(s=>s.status==="active").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
+        <label>المتجر<select value={connectorStore} onChange={e=>setConnectorStore(e.target.value)} required><option value="">اختر متجراً</option>{stores.filter(s=>s.status!=="archived").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
         <label>مفتاح الموصل<input value={connectorKey} onChange={e=>setConnectorKey(e.target.value)} placeholder="مثال: store_official_api" required/></label>
         <label>طريقة الوصول<select value={accessMethod} onChange={e=>setAccessMethod(e.target.value)}><option value="official_api">API رسمي</option><option value="merchant_feed">ملف Feed مصرح</option><option value="partner_api">واجهة شريك</option></select></label>
         <label>رابط Feed (HTTPS)<input type="url" value={feedUrl} onChange={e=>setFeedUrl(e.target.value)} placeholder="https://merchant.example/api/products" required/></label>
         <label>مسار مصفوفة المنتجات<input value={itemsPath} onChange={e=>setItemsPath(e.target.value)} placeholder="products أو data.items"/></label>
         <label>ربط حقول JSON<textarea rows={4} value={fieldMapping} onChange={e=>setFieldMapping(e.target.value)} spellCheck={false}/></label>
-        <button disabled={busy || !stores.some(s=>s.status==="active")}>تسجيل الموصل</button>
+        <button disabled={busy || !stores.some(s=>s.status!=="archived")}>تسجيل الموصل</button>
       </form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>المفتاح</th><th>المصدر</th><th>الحالة</th><th>الحد الأدنى</th><th>الحد الأقصى</th><th>إجراء</th></tr></thead><tbody>
         {connectors.map(item=><tr key={item.id}><td>{item.stores?.name_ar??item.store_id}</td><td>{item.connector_key}</td><td>{item.access_method}</td><td>{item.status}</td><td>{item.min_interval_minutes} دقيقة</td><td>{item.max_interval_minutes} دقيقة</td><td><button className="admin-quiet" onClick={()=>setConnectorStatus(item,item.status==="active"?"paused":"active")}>{item.status==="active"?"إيقاف":item.status==="paused"?"استئناف":"تفعيل"}</button></td></tr>)}
