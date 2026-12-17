@@ -373,19 +373,27 @@ def collect_one(connector_id: str):
             log_sync(client, job_id, connector["store_id"], "error", "فشلت مزامنة مصدر الأسعار", {"error": str(exc)[:1000]})
             raise
 
+def connector_min_interval_minutes(item):
+    """Use a shorter cadence while a bounded catalog import is still in progress."""
+    config = item.get("config") or {}
+    if config.get("provider") == "store_catalog_crawler" and not config.get("catalog_complete", False):
+        return max(15, min(int(config.get("initial_import_interval_minutes", 15)), 60))
+    return max(15, int(item["min_interval_minutes"]))
+
+
 def connector_is_due(item, now=None):
     now = now or datetime.now(timezone.utc)
     last = item.get("last_attempt_at") or item.get("last_success_at")
     if not last:
         return True
     last_at = datetime.fromisoformat(last.replace("Z", "+00:00"))
-    return now - last_at >= timedelta(minutes=int(item["min_interval_minutes"]))
+    return now - last_at >= timedelta(minutes=connector_min_interval_minutes(item))
 
 
 def collect_due():
     now = datetime.now(timezone.utc)
     with httpx.Client(timeout=20) as client:
-        connectors = api_get(client, "store_connectors", {"status": "eq.active", "select": "id,min_interval_minutes,last_attempt_at,last_success_at", "limit": "200"})
+        connectors = api_get(client, "store_connectors", {"status": "eq.active", "select": "id,min_interval_minutes,last_attempt_at,last_success_at,config", "limit": "200"})
     attempted = succeeded = failed = 0
     for item in connectors:
         if connector_is_due(item, now):
