@@ -5,6 +5,9 @@
   "upload_source_maps": true,
   "compatibility_date": "2026-12-17",
   "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "COLLECTOR_URL": "https://api-qaren.mzaiabot.bid"
+  },
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
