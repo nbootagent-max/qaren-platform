@@ -73,14 +73,15 @@ export function ProductCatalog() {
     return map;
   }, [products]);
   const visibleProducts = useMemo(() => products.filter((p) => p.category_id === selected), [products, selected]);
+  const visibleCategories = categories.filter((category) => (counts.get(category.id) ?? 0) > 0);
   const selectedName = categories.find((c) => c.id === selected)?.name_ar ?? "المنتجات";
 
-  return <section className="catalog-section section" id="product-catalog">
+  return <section className="catalog-section section" id="categories">
     <div className="section-heading"><div><div className="eyebrow">تصفح المنتجات</div><h2>قائمة المنتجات <em>حسب القسم</em></h2></div><p>اختر القسم لعرض المنتجات وأسعارها في المتاجر.</p></div>
     {error && <p className="search-message" role="alert">تعذر تحميل المنتجات: {error}</p>}
     <div className="catalog-layout">
       <aside className="catalog-categories" aria-label="أقسام المنتجات">
-        {categories.map((category) => <button type="button" key={category.id} className={selected === category.id ? "catalog-category selected" : "catalog-category"} onClick={() => setSelected(category.id)}>
+        {visibleCategories.map((category) => <button type="button" key={category.id} className={selected === category.id ? "catalog-category selected" : "catalog-category"} onClick={() => setSelected(category.id)}>
           <span>{category.name_ar}</span><small>{counts.get(category.id) ?? 0}</small>
         </button>)}
       </aside>
@@ -89,9 +90,10 @@ export function ProductCatalog() {
         {busy ? <p className="catalog-empty">جارٍ تحميل المنتجات…</p> : visibleProducts.length === 0 ? <p className="catalog-empty">لا توجد منتجات منشورة في هذا القسم حالياً.</p> :
           <div className="catalog-grid">{visibleProducts.map((product) => {
             const best = product.listings.filter((l) => l.price !== null).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity))[0];
+            const displayImage = product.image_url ?? product.listings.find((listing) => listing.image)?.image;
             return <article className="catalog-product" key={product.id}>
               <a className="catalog-product-image" href={"/product/" + product.id}>
-                {product.image_url ? <img src={product.image_url} alt={product.name_ar} loading="lazy" /> : <span>قارن</span>}
+                {displayImage ? <img src={displayImage} alt={product.name_ar} loading="lazy" /> : <span>قارن</span>}
               </a>
               <div className="catalog-product-info">
                 {product.brand && <small className="catalog-brand">{product.brand}</small>}
