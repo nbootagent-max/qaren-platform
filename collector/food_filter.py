@@ -34,8 +34,10 @@ FOOD_TERMS = (
 
 NON_FOOD_TERMS = (
     "منظف", "منظفات", "صابون", "شامبو", "معطر", "مطهر", "حفاض", "حفائظ",
+    "فوط صحية", "فوط نسائية", "فوط يومية", "سراويل نسائية", "مستلزمات نسائية",
     "مناديل", "ورق تواليت", "ادوات مطبخ", "اجهزه", "الكترونيات", "بطاريه",
     "detergent", "cleaner", "soap", "shampoo", "disinfectant", "diaper",
+    "sanitary pad", "sanitary pads", "feminine hygiene", "pantyliner", "tampon", "pads",
     "tissue", "toilet paper", "electronics", "battery", "appliance",
 )
 
