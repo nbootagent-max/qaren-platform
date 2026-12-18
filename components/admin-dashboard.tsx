@@ -153,10 +153,10 @@ export function AdminDashboard() {
     try {
       const supabase = getSupabaseBrowserClient();
       const parsedUrl = new URL(storeUrl.trim());
-      if (!["https:", "http:"].includes(parsedUrl.protocol) || !parsedUrl.hostname || parsedUrl.username || parsedUrl.password) {
-        throw new Error("أدخل رابط متجر صحيحاً يبدأ بـ https:// أو http:// ومن دون بيانات دخول.");
+      if (parsedUrl.protocol !== "https:" || !parsedUrl.hostname || parsedUrl.username || parsedUrl.password) {
+        throw new Error("استخدم رابط متجر HTTPS عاماً ومن دون بيانات دخول؛ الفحص الآمن لا يقبل HTTP.");
       }
-      const normalizedHost = (hostname: string) => hostname.toLowerCase().replace(/^www\./, "");
+      const normalizedHost = (hostname: string) => hostname.toLowerCase().replace(/^www\\./, "");
       const host = normalizedHost(parsedUrl.hostname);
       const { data: existingStores, error: lookupError } = await supabase
         .from("stores").select("id,website_url").limit(500);
@@ -165,29 +165,32 @@ export function AdminDashboard() {
         try { return normalizedHost(new URL(store.website_url).hostname) === host; }
         catch { return false; }
       });
+      let savedStore: Store;
       if (existing) {
-        const { error } = await supabase.from("stores").update({
+        const { data, error } = await supabase.from("stores").update({
           name_ar: storeName.trim(), website_url: parsedUrl.toString(), currency: "SAR", country_code: "SA",
-        }).eq("id", existing.id).select("id").single();
+        }).eq("id", existing.id).select("id,name_ar,slug,website_url,status,currency,last_successful_sync_at").single();
         if (error) throw error;
-        setMessage("هذا المتجر مسجل مسبقاً؛ تم تحديث بياناته. بقي ربط مصدر الأسعار واختباره.");
+        savedStore = data as Store;
       } else {
         const slug = host.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-        const { error } = await supabase.from("stores").insert({
+        const { data, error } = await supabase.from("stores").insert({
           name_ar: storeName.trim(), slug, website_url: parsedUrl.toString(),
           status: "draft", currency: "SAR", country_code: "SA",
-        }).select("id").single();
+        }).select("id,name_ar,slug,website_url,status,currency,last_successful_sync_at").single();
         if (error) {
           if (error.code === "23505") throw new Error("تعذرت الإضافة لأن رمز المتجر مستخدم مسبقاً. حدّث قائمة المتاجر أو راجع المتجر المسجل.");
           throw error;
         }
-        setMessage("تم حفظ المتجر كمسودة. يمكنك ربط مصدر الأسعار واختباره قبل إظهاره للزوار.");
+        savedStore = data as Store;
       }
       setStoreName("");
       setStoreUrl("");
       await loadDashboard();
+      setMessage("تم حفظ الموقع كمسودة. يبدأ الآن تحليل مصادر المنتجات والأسعار.");
+      await discoverStore(savedStore);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "تعذرت إضافة المتجر. تحقق من صلاحيات المدير واتصال Supabase.");
+      setMessage(error instanceof Error ? error.message : "تعذرت إضافة الموقع أو تحليله. تحقق من صلاحيات المدير وتشغيل خدمة الجامع.");
     } finally {
       setBusy(false);
     }
@@ -413,7 +416,7 @@ export function AdminDashboard() {
     </section>
 
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>المتاجر</h2><p>أضف المتاجر التي ستُربط لاحقاً بمصادر أسعار موثوقة.</p></div></div>
-      <form className="store-form" onSubmit={addStore}><label>اسم المتجر<input value={storeName} onChange={e=>setStoreName(e.target.value)} placeholder="مثال: متجر تجريبي" required/></label><label>رابط الموقع<input type="url" value={storeUrl} onChange={e=>setStoreUrl(e.target.value)} placeholder="https://example.com" required/></label><button disabled={busy}>إضافة متجر</button></form>
+      <form className="store-form" onSubmit={addStore}><label>اسم المتجر<input value={storeName} onChange={e=>setStoreName(e.target.value)} placeholder="مثال: متجر تجريبي" required/></label><label>رابط الموقع<input type="url" value={storeUrl} onChange={e=>setStoreUrl(e.target.value)} placeholder="https://example.com" required/></label><button disabled={busy}>{busy ? "جارٍ الحفظ والتحليل…" : "إضافة الموقع وتحليله"}</button></form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>الموقع</th><th>الحالة</th><th>آخر مزامنة ناجحة</th><th>إجراء</th></tr></thead><tbody>
         {stores.map(store=><tr key={store.id}><td>{store.name_ar}</td><td><a href={store.website_url} target="_blank" rel="noreferrer">{store.website_url}</a></td><td><span className={store.status==="active"?"status-active":"status-muted"}>{store.status==="active"?"نشط":store.status==="draft"?"قيد الإعداد":"مؤرشف"}</span></td><td>{store.last_successful_sync_at ? new Date(store.last_successful_sync_at).toLocaleString("ar-SA") : "لم تتم المزامنة"}</td><td><button className="admin-quiet" disabled={!!discoveryBusyStore} onClick={()=>discoverStore(store)}>{discoveryBusyStore===store.id?"جارٍ الفحص…":"فحص مصادر الأسعار"}</button> <button className="admin-quiet" onClick={()=>toggleStore(store)}>{store.status==="active"?"أرشفة":store.status==="draft"?"تفعيل":"إعادة تفعيل"}</button></td></tr>)}
         {!stores.length && <tr><td colSpan={5}>لا توجد متاجر مسجلة. أضف أول متجر من النموذج أعلاه.</td></tr>}
@@ -421,6 +424,7 @@ export function AdminDashboard() {
       {discoveryReport && <div className="admin-discovery-report">
         <h3>نتيجة فحص: {discoveryReport.storeName}</h3>
         <p>المصادر المرشحة: {discoveryReport.candidates.length} · عينات عروض منظمة: {discoveryReport.product_samples.length} · روابط خريطة الموقع: {discoveryReport.sitemap_url_count ?? 0}</p>
+        <p className="admin-footnote">تحليل مبدئي للطريقة: {discoveryReport.candidates.some(item => item.kind === "feed") ? "عُثر على موجز بيانات محتمل؛ افحصه واعتمد عنوانه وحقوله قبل إعداد موصل Feed." : discoveryReport.candidates.some(item => item.kind === "schema_product_offers") ? "عُثر على بيانات Product/Offer منظمة؛ يمكن اختبار جامع صفحات المنتجات المسموح بها على عينة محدودة." : "لم يُكتشف Feed أو ترميز أسعار كافٍ؛ يلزم فحص يدوي أو الحصول على API/Feed رسمي من المتجر."} لا يبدأ الاستيراد الكامل قبل مراجعة شروط المصدر واختبار عينة.</p>
         {discoveryReport.candidates.map((candidate, index)=><article key={candidate.kind+candidate.url+index}>
           <strong>{candidate.kind==="schema_product_offers"?"بيانات منتجات وأسعار منظمة":candidate.kind==="feed"?"موجز بيانات":"مؤشر منصة"}</strong>
           <span> · الثقة: {candidate.confidence}</span>
