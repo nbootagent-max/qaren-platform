@@ -4,28 +4,42 @@ on:
   push:
     branches: [main, "feat/**", "fix/**", "feature/**"]
   pull_request:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main, "feat/**", "fix/**", "feature/**"]
+
+concurrency:
+  group: qaren-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install
-      - run: npm run typecheck
-      - run: npm run build
+      # The repository currently has no package-lock.json, so npm install is intentional.
+      - name: Install dependencies
+        run: npm install
+      - name: TypeScript validation
+        run: npm run typecheck
+      - name: Production build
+        run: npm run build
 
   collector-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r collector/requirements.txt
+      - name: Install collector dependencies
+        run: pip install -r collector/requirements.txt
       - name: Run collector unit tests
         working-directory: collector
         run: python -m unittest discover -v
