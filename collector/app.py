@@ -365,6 +365,9 @@ def collect_one(connector_id: str):
                     canonical_image = (canonical or {}).get("image_url") or mapped(item, mapping, "image_url")
                     if canonical_image and not (canonical or {}).get("image_url"):
                         api_patch(client, "products", {"id": f"eq.{product_id}"}, {"image_url": canonical_image})
+                    if canonical_image:
+                        # Every store offer for this canonical product displays the same image.
+                        api_patch(client, "store_products", {"product_id": f"eq.{product_id}"}, {"image_url": canonical_image})
                     verified = confidence >= 0.90
                     stale = mapped(item, mapping, "stale") is True
                     currency = mapped(item, mapping, "currency") or "SAR"
