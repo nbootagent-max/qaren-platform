@@ -15,6 +15,7 @@ from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from muwazin import extract_browse_products, normalize_barcode_result
 from store_crawler import crawl_store_products, crawl_store_catalog
 from food_filter import is_food_product
+from product_matcher import find_name_match
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
 
@@ -324,29 +325,55 @@ def collect_one(connector_id: str):
                     if price <= 0:
                         raise ValueError("السعر يجب أن يكون أكبر من صفر.")
                     safe_feed_url(product_url)
-                    product_rows = []
-                    if barcode:
-                        product_rows = api_get(client, "products", {"barcode": f"eq.{barcode}", "select": "id,status", "limit": "2"}) if barcode else []
-                    if len(product_rows) > 1:
-                        raise ValueError("الباركود مرتبط بأكثر من منتج؛ يلزم تدقيق المطابقة يدوياً.")
-                    verified = len(product_rows) == 1 and product_rows[0]["status"] == "active"
-                    if product_rows:
-                        product_id = product_rows[0]["id"]
+                    # Stable source identity first; cross-store identity is resolved by product name.
+                    existing_listing = api_get(client, "store_products", {"store_id": f"eq.{item_store_id}", "external_id": f"eq.{external_id}", "select": "product_id", "limit": "1"})
+                    canonical = None
+                    confidence = 1.0
+                    match_method = "store_external_id"
+                    if existing_listing:
+                        product_id = existing_listing[0]["product_id"]
+                        rows = api_get(client, "products", {"id": f"eq.{product_id}", "select": "id,name_ar,image_url,status", "limit": "1"})
+                        canonical = rows[0] if rows else None
                     else:
-                        existing_listing = api_get(client, "store_products", {"store_id": f"eq.{item_store_id}", "external_id": f"eq.{external_id}", "select": "product_id", "limit": "1"})
-                        if existing_listing:
-                            product_id = existing_listing[0]["product_id"]
+                        candidates = api_get(client, "products", {
+                            "select": "id,name_ar,name_en,brand,model,image_url,status",
+                            "order": "created_at.asc",
+                            "limit": "1000"
+                        })
+                        canonical, confidence = find_name_match(str(title), candidates)
+                        if canonical:
+                            product_id = canonical["id"]
+                            match_method = "name"
+                            api_patch(client, "products", {"id": f"eq.{product_id}"}, {
+                                "status": "active",
+                                "image_url": canonical.get("image_url") or mapped(item, mapping, "image_url"),
+                                "updated_at": datetime.now(timezone.utc).isoformat()
+                            })
                         else:
-                            draft = api_post(client, "products", {"name_ar": str(title)[:250], "barcode": str(barcode) if barcode else None, "brand": mapped(item, mapping, "brand"), "model": mapped(item, mapping, "model"), "status": "draft", "normalized_name": str(title).strip().lower()})
-                            product_id = draft[0]["id"]
+                            created = api_post(client, "products", {
+                                "name_ar": str(title)[:250],
+                                "brand": mapped(item, mapping, "brand"),
+                                "model": mapped(item, mapping, "model"),
+                                "image_url": mapped(item, mapping, "image_url"),
+                                "status": "active",
+                                "normalized_name": str(title).strip().lower()
+                            })
+                            product_id = created[0]["id"]
+                            canonical = {"id": product_id, "image_url": mapped(item, mapping, "image_url")}
+                            match_method = "new_canonical_name"
+                            confidence = 1.0
+                    canonical_image = (canonical or {}).get("image_url") or mapped(item, mapping, "image_url")
+                    if canonical_image and not (canonical or {}).get("image_url"):
+                        api_patch(client, "products", {"id": f"eq.{product_id}"}, {"image_url": canonical_image})
+                    verified = confidence >= 0.90
                     stale = mapped(item, mapping, "stale") is True
                     currency = mapped(item, mapping, "currency") or "SAR"
                     availability = "unknown" if stale else (mapped(item, mapping, "availability") or "unknown")
                     listing = api_post(client, "store_products", {
                         "store_id": item_store_id, "product_id": product_id, "external_id": str(external_id),
-                        "title_at_store": str(title)[:250], "product_url": product_url, "image_url": mapped(item, mapping, "image_url"),
+                        "title_at_store": str(title)[:250], "product_url": product_url, "image_url": canonical_image,
                         "currency": currency, "availability": str(availability), "is_verified_match": verified,
-                        "match_method": "barcode" if verified else None, "match_confidence": 1 if verified else 0,
+                        "match_method": match_method, "match_confidence": confidence,
                         "last_seen_at": datetime.now(timezone.utc).isoformat(), "last_price_at": mapped(item, mapping, "observed_at") or datetime.now(timezone.utc).isoformat(),
                         "status": "active" if verified and not stale else "draft"
                     }, prefer="resolution=merge-duplicates,return=representation", params={"on_conflict": "store_id,external_id"})
