@@ -3,15 +3,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
-type Category = { id: string; name_ar: string; slug: string };
+type Category = { id: string; name_ar: string; slug: string };\ntype Store = { id: string; name_ar: string };
 type Product = { id: string; name_ar: string; brand: string | null; image_url: string | null; category_id: string | null };
-type Listing = { id: string; product_id: string; title_at_store: string; product_url: string; image_url: string | null; stores: { name_ar: string } | { name_ar: string }[] | null };
+type Listing = { id: string; product_id: string; store_id: string; title_at_store: string; product_url: string; image_url: string | null };
 type Price = { store_product_id: string; price: number; observed_at: string };
-type ProductCard = Product & { listings: Array<{ id: string; store: string; title: string; url: string; image: string | null; price: number | null; observedAt: string | null }> };
+type ProductCard = Product & { listings: Array<{ id: string; storeId: string; store: string; title: string; url: string; image: string | null; price: number | null; observedAt: string | null }> };
 
 export function ProductCatalog() {
   const [categories, setCategories] = useState<Category[]>([]);
-  const [products, setProducts] = useState<ProductCard[]>([]);
+  const [products, setProducts] = useState<ProductCard[]>([]);\n  const [stores, setStores] = useState<Store[]>([]);
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -28,11 +28,11 @@ export function ProductCatalog() {
           supabase.from("products").select("id,name_ar,brand,image_url,category_id").eq("status", "active").not("category_id", "is", null).order("name_ar").limit(500),
         ]);
         if (categoryResult.error) throw categoryResult.error;
-        if (productResult.error) throw productResult.error;
+        if (productResult.error) throw productResult.error;\n        if (storeResult.error) throw storeResult.error;\n        const activeStores = (storeResult.data ?? []) as Store[];
         const baseProducts = (productResult.data ?? []) as Product[];
         const ids = baseProducts.map((p) => p.id);
         const listingResult = ids.length
-          ? await supabase.from("store_products").select("id,product_id,title_at_store,product_url,image_url,stores(name_ar)").in("product_id", ids).eq("status", "active")
+          ? await supabase.from("store_products").select("id,product_id,store_id,title_at_store,product_url,image_url").in("product_id", ids).eq("status", "active")
           : { data: [], error: null };
         if (listingResult.error) throw listingResult.error;
         const listings = listingResult.data ?? [];
@@ -48,7 +48,7 @@ export function ProductCatalog() {
         const cards: ProductCard[] = baseProducts.map((product) => ({
           ...product,
           listings: listings.filter((l) => l.product_id === product.id).map((listing) => {
-            const store = Array.isArray(listing.stores) ? listing.stores[0] : listing.stores;
+            const store = activeStores.find((item) => item.id === listing.store_id);
             const price = latest.get(listing.id);
             return {
               id: listing.id,
@@ -64,7 +64,7 @@ export function ProductCatalog() {
         if (!alive) return;
         const cats = (categoryResult.data ?? []) as Category[];
         setCategories(cats);
-        setProducts(cards);
+        setProducts(cards);\n        setStores(activeStores);
         const firstWithProducts = cats.find((c) => cards.some((p) => p.category_id === c.id));
         setSelected((current) => current || firstWithProducts?.id || cats[0]?.id || "");
       } catch (e) {
