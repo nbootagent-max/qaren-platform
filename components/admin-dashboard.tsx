@@ -14,6 +14,15 @@ type Job = {
   id: string; status: string; job_type: string; products_seen: number;
   prices_changed: number; error_count: number; created_at: string;
 };
+type ReviewListing = {
+  id: string; title_at_store: string; product_url: string; external_id: string | null;
+  status: string; stores: { name_ar: string } | null;
+  price_history: { price: number; observed_at: string }[];
+};
+type ReviewProduct = {
+  id: string; name_ar: string; brand: string | null; barcode: string | null;
+  store_products: ReviewListing[];
+};
 
 
 function parseCsv(text: string): string[][] {
@@ -48,6 +57,8 @@ export function AdminDashboard() {
   const [stores, setStores] = useState<Store[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [connectors, setConnectors] = useState<Connector[]>([]);
+  const [reviewProducts, setReviewProducts] = useState<ReviewProduct[]>([]);
+  const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
   const [connectorStore, setConnectorStore] = useState("");
   const [connectorKey, setConnectorKey] = useState("");
   const [accessMethod, setAccessMethod] = useState("official_api");
@@ -68,7 +79,7 @@ export function AdminDashboard() {
 
   const loadDashboard = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
-    const [storeResult, productResult, publishedProductResult, pendingProductResult, listingResult, connectorResult, connectorListResult, jobResult] = await Promise.all([
+    const [storeResult, productResult, publishedProductResult, pendingProductResult, listingResult, connectorResult, connectorListResult, jobResult, reviewResult] = await Promise.all([
       supabase.from("stores").select("id,name_ar,slug,website_url,status,currency,last_successful_sync_at").order("created_at", { ascending: false }),
       supabase.from("products").select("id", { count: "exact", head: true }),
       supabase.from("products").select("id", { count: "exact", head: true }).eq("status", "active"),
@@ -77,11 +88,13 @@ export function AdminDashboard() {
       supabase.from("store_connectors").select("id", { count: "exact", head: true }),
       supabase.from("store_connectors").select("id,store_id,connector_key,access_method,status,min_interval_minutes,max_interval_minutes,stores(name_ar)").order("created_at", { ascending: false }),
       supabase.from("scraping_jobs").select("id,status,job_type,products_seen,prices_changed,error_count,created_at").order("created_at", { ascending: false }).limit(8),
+      supabase.from("products").select("id,name_ar,brand,barcode,store_products(id,title_at_store,product_url,external_id,status,stores(name_ar),price_history(price,observed_at))").eq("status", "draft").order("created_at", { ascending: false }).limit(30),
     ]);
-    const failure = storeResult.error || productResult.error || publishedProductResult.error || pendingProductResult.error || listingResult.error || connectorResult.error || connectorListResult.error || jobResult.error;
+    const failure = storeResult.error || productResult.error || publishedProductResult.error || pendingProductResult.error || listingResult.error || connectorResult.error || connectorListResult.error || jobResult.error || reviewResult.error;
     if (failure) throw failure;
     setStores((storeResult.data ?? []) as Store[]);
     setConnectors((connectorListResult.data ?? []) as unknown as Connector[]);
+    setReviewProducts((reviewResult.data ?? []) as unknown as ReviewProduct[]);
     setCounts({ products: productResult.count ?? 0, publishedProducts: publishedProductResult.count ?? 0, pendingProducts: pendingProductResult.count ?? 0, listings: listingResult.count ?? 0, connectors: connectorResult.count ?? 0 });
     setJobs((jobResult.data ?? []) as Job[]);
   }, []);
@@ -299,6 +312,29 @@ export function AdminDashboard() {
     } finally { setImportBusy(false); }
   }
 
+  async function approveListing(product: ReviewProduct, listing: ReviewListing) {
+    const confirmed = window.confirm(
+      `اعتماد يدوي للمنتج «${product.name_ar}» من متجر ${listing.stores?.name_ar ?? "المتجر"}؟ تأكد من تطابق الاسم والعلامة التجارية والحجم والعبوة. هذا الاعتماد لا يعني وجود سعر من متجر آخر.`
+    );
+    if (!confirmed) return;
+    setReviewBusyId(listing.id);
+    setMessage("");
+    try {
+      const supabase = getSupabaseBrowserClient();
+      const { error } = await supabase.rpc("admin_approve_store_listing", {
+        p_product_id: product.id,
+        p_store_product_id: listing.id,
+      });
+      if (error) throw error;
+      setMessage("تم اعتماد المنتج يدوياً ونشر عرضه الحالي. ستظهر مقارنة المتاجر الأخرى عند توفر عروض مطابقة ومعتمدة.");
+      await loadDashboard();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "تعذر اعتماد المنتج.");
+    } finally {
+      setReviewBusyId(null);
+    }
+  }
+
   async function discoverStore(store: Store) {
     setDiscoveryBusyStore(store.id);
     setDiscoveryReport(null);
@@ -357,6 +393,25 @@ export function AdminDashboard() {
     <section className="admin-metrics">
       <article><span>إجمالي المنتجات</span><b>{counts.products}</b></article><article><span>منتجات منشورة</span><b>{counts.publishedProducts}</b></article><article><span>بانتظار المراجعة</span><b>{counts.pendingProducts}</b></article><article><span>عروض المتاجر</span><b>{counts.listings}</b></article><article><span>موصلات المتاجر</span><b>{counts.connectors}</b></article><article><span>المتاجر المسجلة</span><b>{stores.length}</b></article>
     </section>
+    <section className="admin-panel">
+      <div className="admin-panel-title"><div><h2>مراجعة المنتجات قبل النشر</h2><p>المنتجات المستوردة تبقى مخفية حتى يراجعها المدير ويؤكد تطابق بياناتها.</p></div></div>
+      <p className="admin-footnote">الاعتماد هنا يدوي، وليس استنتاجاً من رقم SKU أو رقم الموديل. راجع اسم المنتج والعلامة التجارية والوزن/الحجم وعدد القطع. المنتج المعتمد من متجر واحد قد يظهر بسعر متجر واحد فقط إلى أن تتوفر عروض أخرى مطابقة.</p>
+      <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المنتج</th><th>المتجر</th><th>العرض لدى المتجر</th><th>الباركود</th><th>آخر سعر مرصود</th><th>الإجراء</th></tr></thead><tbody>
+        {reviewProducts.flatMap(product => product.store_products.filter(listing => listing.status === "draft").map(listing => {
+          const latestPrice = [...(listing.price_history ?? [])].sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at))[0];
+          return <tr key={listing.id}>
+            <td>{product.name_ar}{product.brand ? <small> · {product.brand}</small> : null}</td>
+            <td>{listing.stores?.name_ar ?? "—"}</td>
+            <td><a href={listing.product_url} target="_blank" rel="noreferrer">{listing.title_at_store}</a></td>
+            <td>{product.barcode || "غير متوفر"}</td>
+            <td>{latestPrice ? `${latestPrice.price} ر.س` : "—"}</td>
+            <td><button className="admin-quiet" disabled={reviewBusyId === listing.id} onClick={() => approveListing(product, listing)}>{reviewBusyId === listing.id ? "جارٍ الاعتماد…" : "اعتماد يدوي"}</button></td>
+          </tr>;
+        }))}
+        {!reviewProducts.some(product => product.store_products.some(listing => listing.status === "draft")) && <tr><td colSpan={6}>لا توجد منتجات بانتظار المراجعة حالياً.</td></tr>}
+      </tbody></table></div>
+    </section>
+
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>المتاجر</h2><p>أضف المتاجر التي ستُربط لاحقاً بمصادر أسعار موثوقة.</p></div></div>
       <form className="store-form" onSubmit={addStore}><label>اسم المتجر<input value={storeName} onChange={e=>setStoreName(e.target.value)} placeholder="مثال: متجر تجريبي" required/></label><label>رابط الموقع<input type="url" value={storeUrl} onChange={e=>setStoreUrl(e.target.value)} placeholder="https://example.com" required/></label><button disabled={busy}>إضافة متجر</button></form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>الموقع</th><th>الحالة</th><th>آخر مزامنة ناجحة</th><th>إجراء</th></tr></thead><tbody>
