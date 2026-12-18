@@ -338,6 +338,27 @@ export function AdminDashboard() {
     }
   }
 
+  function prepareConnectorFromDiscovery(store: Store, candidate: { kind: string; url: string; label: string }) {
+    setConnectorStore(store.id);
+    setConnectorKey(`${store.slug}_${candidate.kind === "feed" ? "feed" : "catalog"}`);
+    if (candidate.kind === "schema_product_offers") {
+      setSourceProvider("store_catalog_crawler");
+      setAccessMethod("merchant_feed");
+      setProductPatterns("/products/,/product/,/p/,/item/");
+      setMessage("تم تجهيز إعداد جامع صفحات الكتالوج كمسودة. راجع شروط الموقع وrobots.txt قبل تسجيل الموصل أو تفعيله.");
+    } else if (candidate.kind === "feed" && /json/i.test(candidate.label)) {
+      setSourceProvider("json_feed");
+      setAccessMethod("merchant_feed");
+      setFeedUrl(candidate.url);
+      setItemsPath("products");
+      setMessage("تم تعبئة رابط JSON Feed المكتشف. تحقق من بنية الاستجابة وربط الحقول قبل تسجيل الموصل.");
+    } else {
+      setMessage("المصدر المكتشف ليس JSON Feed مؤكداً؛ لا يمكن تحويله تلقائياً إلى موصل. استخدم API/Feed موثقاً أو راجع بنية المصدر يدوياً.");
+      return;
+    }
+    document.getElementById("qaren-connector-form")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
   async function discoverStore(store: Store) {
     setDiscoveryBusyStore(store.id);
     setDiscoveryReport(null);
@@ -429,6 +450,7 @@ export function AdminDashboard() {
           <strong>{candidate.kind==="schema_product_offers"?"بيانات منتجات وأسعار منظمة":candidate.kind==="feed"?"موجز بيانات":"مؤشر منصة"}</strong>
           <span> · الثقة: {candidate.confidence}</span>
           <p>{candidate.label}</p><a href={candidate.url} target="_blank" rel="noreferrer">{candidate.url}</a>
+          {(candidate.kind === "schema_product_offers" || candidate.kind === "feed") && <button type="button" className="admin-quiet" onClick={() => prepareConnectorFromDiscovery(stores.find(item => item.name_ar === discoveryReport.storeName) ?? stores[0], candidate)}>تجهيز إعداد الموصل</button>}
         </article>)}
         {discoveryReport.product_samples.length>0 && <div><h4>عينات أسعار مستخرجة (للمراجعة فقط)</h4>{discoveryReport.product_samples.slice(0,8).map((item,index)=><p key={index}>{item.name || "منتج بلا اسم"} — {item.price} {item.currency} {item.gtin ? "· باركود "+item.gtin : ""}</p>)}</div>}
         <details><summary>تفاصيل الفحص</summary>{discoveryReport.diagnostics.map((item,index)=><p key={index}>{item.check}: {item.status} {item.detail || ""}</p>)}</details>
@@ -446,7 +468,7 @@ export function AdminDashboard() {
       <a className="admin-quiet" href="/qaren-products-template.csv" download>تحميل نموذج CSV</a>
     </section>
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>موصلات مصادر الأسعار</h2><p>سجّل نوع المصدر ومفتاح الموصل ومعدل التحديث. الموصل الجديد يبقى مخططاً حتى برمجة واختبار مصدره.</p></div></div>
-      <form className="store-form" onSubmit={addConnector}>
+      <form id="qaren-connector-form" className="store-form" onSubmit={addConnector}>
         <label>المتجر<select value={connectorStore} onChange={e=>setConnectorStore(e.target.value)} required><option value="">اختر متجراً</option>{stores.filter(s=>s.status!=="archived").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
         <label>مفتاح الموصل<input value={connectorKey} onChange={e=>setConnectorKey(e.target.value)} placeholder="مثال: store_official_api" required/></label>
         <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin" | "store_crawler" | "store_catalog_crawler";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="store_crawler">بحث وصفحات المتجر العامة</option><option value="store_catalog_crawler">جرد الكتالوج الكامل من Sitemap</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
