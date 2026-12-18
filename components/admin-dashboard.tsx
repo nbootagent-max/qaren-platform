@@ -14,6 +14,15 @@ type Job = {
   id: string; status: string; job_type: string; products_seen: number;
   prices_changed: number; error_count: number; created_at: string;
 };
+type ReviewListing = {
+  id: string; title_at_store: string; product_url: string; external_id: string | null;
+  status: string; stores: { name_ar: string } | null;
+  price_history: { price: number; observed_at: string }[];
+};
+type ReviewProduct = {
+  id: string; name_ar: string; brand: string | null; barcode: string | null;
+  store_products: ReviewListing[];
+};
 
 
 function parseCsv(text: string): string[][] {
@@ -48,16 +57,18 @@ export function AdminDashboard() {
   const [stores, setStores] = useState<Store[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [connectors, setConnectors] = useState<Connector[]>([]);
+  const [reviewProducts, setReviewProducts] = useState<ReviewProduct[]>([]);
+  const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
   const [connectorStore, setConnectorStore] = useState("");
   const [connectorKey, setConnectorKey] = useState("");
   const [accessMethod, setAccessMethod] = useState("official_api");
-  const [sourceProvider, setSourceProvider] = useState<"json_feed" | "muwazin" | "store_crawler">("json_feed");
+  const [sourceProvider, setSourceProvider] = useState<"json_feed" | "muwazin" | "store_crawler" | "store_catalog_crawler">("json_feed");
   const [searchTemplate, setSearchTemplate] = useState("/search?q={query}");
   const [productPatterns, setProductPatterns] = useState("/products/,/product/,/p/");
   const [feedUrl, setFeedUrl] = useState("");
   const [itemsPath, setItemsPath] = useState("products");
   const [fieldMapping, setFieldMapping] = useState('{"external_id":"id","title":"name","product_url":"url","price":"price","barcode":"gtin","brand":"brand","model":"model","image_url":"image","currency":"currency","availability":"availability"}');
-  const [counts, setCounts] = useState({ products: 0, listings: 0, connectors: 0 });
+  const [counts, setCounts] = useState({ products: 0, publishedProducts: 0, pendingProducts: 0, listings: 0, connectors: 0 });
   const [storeName, setStoreName] = useState("");
   const [storeUrl, setStoreUrl] = useState("");
   const [importStoreId, setImportStoreId] = useState("");
@@ -68,19 +79,23 @@ export function AdminDashboard() {
 
   const loadDashboard = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
-    const [storeResult, productResult, listingResult, connectorResult, connectorListResult, jobResult] = await Promise.all([
+    const [storeResult, productResult, publishedProductResult, pendingProductResult, listingResult, connectorResult, connectorListResult, jobResult, reviewResult] = await Promise.all([
       supabase.from("stores").select("id,name_ar,slug,website_url,status,currency,last_successful_sync_at").order("created_at", { ascending: false }),
       supabase.from("products").select("id", { count: "exact", head: true }),
+      supabase.from("products").select("id", { count: "exact", head: true }).eq("status", "active"),
+      supabase.from("products").select("id", { count: "exact", head: true }).eq("status", "draft"),
       supabase.from("store_products").select("id", { count: "exact", head: true }),
       supabase.from("store_connectors").select("id", { count: "exact", head: true }),
       supabase.from("store_connectors").select("id,store_id,connector_key,access_method,status,min_interval_minutes,max_interval_minutes,stores(name_ar)").order("created_at", { ascending: false }),
       supabase.from("scraping_jobs").select("id,status,job_type,products_seen,prices_changed,error_count,created_at").order("created_at", { ascending: false }).limit(8),
+      supabase.from("products").select("id,name_ar,brand,barcode,store_products(id,title_at_store,product_url,external_id,status,stores(name_ar),price_history(price,observed_at))").eq("status", "draft").order("created_at", { ascending: false }).limit(30),
     ]);
-    const failure = storeResult.error || productResult.error || listingResult.error || connectorResult.error || connectorListResult.error || jobResult.error;
+    const failure = storeResult.error || productResult.error || publishedProductResult.error || pendingProductResult.error || listingResult.error || connectorResult.error || connectorListResult.error || jobResult.error || reviewResult.error;
     if (failure) throw failure;
     setStores((storeResult.data ?? []) as Store[]);
     setConnectors((connectorListResult.data ?? []) as unknown as Connector[]);
-    setCounts({ products: productResult.count ?? 0, listings: listingResult.count ?? 0, connectors: connectorResult.count ?? 0 });
+    setReviewProducts((reviewResult.data ?? []) as unknown as ReviewProduct[]);
+    setCounts({ products: productResult.count ?? 0, publishedProducts: publishedProductResult.count ?? 0, pendingProducts: pendingProductResult.count ?? 0, listings: listingResult.count ?? 0, connectors: connectorResult.count ?? 0 });
     setJobs((jobResult.data ?? []) as Job[]);
   }, []);
 
@@ -190,6 +205,14 @@ export function AdminDashboard() {
         config = { provider: "muwazin", catalog_import: true, catalog_page_size: 200, max_products_per_run: 20 };
         selectedAccessMethod = "official_api";
         minInterval = 1440;
+      } else if (sourceProvider === "store_catalog_crawler") {
+        const store = stores.find(item => item.id === connectorStore);
+        if (!store?.website_url) throw new Error("المتجر المحدد لا يحتوي على رابط موقع.");
+        const parsedStore = new URL(store.website_url);
+        if (parsedStore.protocol !== "https:") throw new Error("جامع الصفحات يتطلب رابط متجر HTTPS.");
+        config = { provider: "store_catalog_crawler", store_url: parsedStore.origin, product_url_patterns: productPatterns.split(",").map(value => value.trim()).filter(Boolean), max_product_pages: 50, max_sitemaps: 10, max_discovered_pages: 20000, request_delay_seconds: 3, catalog_offset: 0 };
+        selectedAccessMethod = "merchant_feed";
+        minInterval = 720;
       } else if (sourceProvider === "store_crawler") {
         const store = stores.find(item => item.id === connectorStore);
         if (!store?.website_url) throw new Error("المتجر المحدد لا يحتوي على رابط موقع.");
@@ -208,7 +231,7 @@ export function AdminDashboard() {
       }
       const { error } = await supabase.from("store_connectors").insert({ store_id: connectorStore, connector_key: connectorKey.trim(), access_method: selectedAccessMethod, status: "planned", min_interval_minutes: minInterval, max_interval_minutes: 1440, config });
       if (error) throw error;
-      setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setSourceProvider("json_feed"); setMessage(sourceProvider === "muwazin" ? "تم تسجيل موصل Muwazin بحالة مخطط. أضف MUWAZIN_API_KEY على الخادم واستخدم خطة مدفوعة قبل التشغيل التجاري، ثم فعّل الموصل." : sourceProvider === "store_crawler" ? "تم تسجيل جامع صفحات المتجر بحالة مخطط. راجع شروط المتجر واختبر القالب قبل التفعيل." : "تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
+      setConnectorKey(""); setFeedUrl(""); setItemsPath("products"); setSourceProvider("json_feed"); setMessage(sourceProvider === "muwazin" ? "تم تسجيل موصل Muwazin بحالة مخطط. أضف MUWAZIN_API_KEY على الخادم واستخدم خطة مدفوعة قبل التشغيل التجاري، ثم فعّل الموصل."  : sourceProvider === "store_catalog_crawler" ? "تم تسجيل جامع الكتالوج الكامل بحالة مخطط. سيستورد روابط المنتجات من خرائط الموقع على دفعات بعد اجتياز فحص robots.txt." : sourceProvider === "store_crawler" ? "تم تسجيل جامع صفحات المتجر بحالة مخطط. راجع شروط المتجر واختبر القالب قبل التفعيل." : "تم تسجيل الموصل بحالة مخطط فقط. راجع إعدادات مصدر البيانات ثم فعّله بعد التحقق من الإذن وصحة الموجز.");
       await loadDashboard();
     } catch (error) { setMessage(error instanceof Error ? error.message : "تعذرت إضافة الموصل."); }
     finally { setBusy(false); }
@@ -289,6 +312,29 @@ export function AdminDashboard() {
     } finally { setImportBusy(false); }
   }
 
+  async function approveListing(product: ReviewProduct, listing: ReviewListing) {
+    const confirmed = window.confirm(
+      `اعتماد يدوي للمنتج «${product.name_ar}» من متجر ${listing.stores?.name_ar ?? "المتجر"}؟ تأكد من تطابق الاسم والعلامة التجارية والحجم والعبوة. هذا الاعتماد لا يعني وجود سعر من متجر آخر.`
+    );
+    if (!confirmed) return;
+    setReviewBusyId(listing.id);
+    setMessage("");
+    try {
+      const supabase = getSupabaseBrowserClient();
+      const { error } = await supabase.rpc("admin_approve_store_listing", {
+        p_product_id: product.id,
+        p_store_product_id: listing.id,
+      });
+      if (error) throw error;
+      setMessage("تم اعتماد المنتج يدوياً ونشر عرضه الحالي. ستظهر مقارنة المتاجر الأخرى عند توفر عروض مطابقة ومعتمدة.");
+      await loadDashboard();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "تعذر اعتماد المنتج.");
+    } finally {
+      setReviewBusyId(null);
+    }
+  }
+
   async function discoverStore(store: Store) {
     setDiscoveryBusyStore(store.id);
     setDiscoveryReport(null);
@@ -345,8 +391,27 @@ export function AdminDashboard() {
     <section className="admin-heading"><div><p className="admin-kicker">نظرة عامة</p><h1>إدارة المنصة</h1><p>إدارة المتاجر ومراقبة حالة البيانات ومهام التحديث.</p></div><span className="admin-role">مدير النظام</span></section>
     {message && <p className="admin-message" role="status">{message}</p>}
     <section className="admin-metrics">
-      <article><span>المنتجات</span><b>{counts.products}</b></article><article><span>عروض المتاجر</span><b>{counts.listings}</b></article><article><span>موصلات المتاجر</span><b>{counts.connectors}</b></article><article><span>المتاجر المسجلة</span><b>{stores.length}</b></article>
+      <article><span>إجمالي المنتجات</span><b>{counts.products}</b></article><article><span>منتجات منشورة</span><b>{counts.publishedProducts}</b></article><article><span>بانتظار المراجعة</span><b>{counts.pendingProducts}</b></article><article><span>عروض المتاجر</span><b>{counts.listings}</b></article><article><span>موصلات المتاجر</span><b>{counts.connectors}</b></article><article><span>المتاجر المسجلة</span><b>{stores.length}</b></article>
     </section>
+    <section className="admin-panel">
+      <div className="admin-panel-title"><div><h2>مراجعة المنتجات قبل النشر</h2><p>المنتجات المستوردة تبقى مخفية حتى يراجعها المدير ويؤكد تطابق بياناتها.</p></div></div>
+      <p className="admin-footnote">الاعتماد هنا يدوي، وليس استنتاجاً من رقم SKU أو رقم الموديل. راجع اسم المنتج والعلامة التجارية والوزن/الحجم وعدد القطع. المنتج المعتمد من متجر واحد قد يظهر بسعر متجر واحد فقط إلى أن تتوفر عروض أخرى مطابقة.</p>
+      <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المنتج</th><th>المتجر</th><th>العرض لدى المتجر</th><th>الباركود</th><th>آخر سعر مرصود</th><th>الإجراء</th></tr></thead><tbody>
+        {reviewProducts.flatMap(product => product.store_products.filter(listing => listing.status === "draft").map(listing => {
+          const latestPrice = [...(listing.price_history ?? [])].sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at))[0];
+          return <tr key={listing.id}>
+            <td>{product.name_ar}{product.brand ? <small> · {product.brand}</small> : null}</td>
+            <td>{listing.stores?.name_ar ?? "—"}</td>
+            <td><a href={listing.product_url} target="_blank" rel="noreferrer">{listing.title_at_store}</a></td>
+            <td>{product.barcode || "غير متوفر"}</td>
+            <td>{latestPrice ? `${latestPrice.price} ر.س` : "—"}</td>
+            <td><button className="admin-quiet" disabled={reviewBusyId === listing.id} onClick={() => approveListing(product, listing)}>{reviewBusyId === listing.id ? "جارٍ الاعتماد…" : "اعتماد يدوي"}</button></td>
+          </tr>;
+        }))}
+        {!reviewProducts.some(product => product.store_products.some(listing => listing.status === "draft")) && <tr><td colSpan={6}>لا توجد منتجات بانتظار المراجعة حالياً.</td></tr>}
+      </tbody></table></div>
+    </section>
+
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>المتاجر</h2><p>أضف المتاجر التي ستُربط لاحقاً بمصادر أسعار موثوقة.</p></div></div>
       <form className="store-form" onSubmit={addStore}><label>اسم المتجر<input value={storeName} onChange={e=>setStoreName(e.target.value)} placeholder="مثال: متجر تجريبي" required/></label><label>رابط الموقع<input type="url" value={storeUrl} onChange={e=>setStoreUrl(e.target.value)} placeholder="https://example.com" required/></label><button disabled={busy}>إضافة متجر</button></form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>الموقع</th><th>الحالة</th><th>آخر مزامنة ناجحة</th><th>إجراء</th></tr></thead><tbody>
@@ -380,9 +445,14 @@ export function AdminDashboard() {
       <form className="store-form" onSubmit={addConnector}>
         <label>المتجر<select value={connectorStore} onChange={e=>setConnectorStore(e.target.value)} required><option value="">اختر متجراً</option>{stores.filter(s=>s.status!=="archived").map(s=><option key={s.id} value={s.id}>{s.name_ar}</option>)}</select></label>
         <label>مفتاح الموصل<input value={connectorKey} onChange={e=>setConnectorKey(e.target.value)} placeholder="مثال: store_official_api" required/></label>
-        <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin" | "store_crawler";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="store_crawler">بحث وصفحات المتجر العامة</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
+        <label>نوع المصدر<select value={sourceProvider} onChange={e=>{const value=e.target.value as "json_feed" | "muwazin" | "store_crawler" | "store_catalog_crawler";setSourceProvider(value);if(value==="muwazin"){setConnectorKey("muwazin_catalog");setAccessMethod("official_api");}else{setConnectorKey("");}}}><option value="json_feed">JSON Feed من المتجر</option><option value="store_crawler">بحث وصفحات المتجر العامة</option><option value="store_catalog_crawler">جرد الكتالوج الكامل من Sitemap</option><option value="muwazin">Muwazin Data API (مصدر مرخّص)</option></select></label>
         {sourceProvider === "muwazin" ? (
           <p className="admin-footnote">هذا الموصل يستورد أول صفحة حتى 200 منتج من كتالوج Muwazin، ثم يحدّث الباركودات ويغذي كل متجر محلي يطابق رمز السلسلة (مثل panda وothaim). يتطلب MUWAZIN_API_KEY في ملف .env.collector. مفتاح التقييم يسمح بـ200 منتج تصفح إجمالاً للاختبار فقط؛ التشغيل التجاري يتطلب خطة مدفوعة.</p>
+         ) : sourceProvider === "store_catalog_crawler" ? (
+          <>
+            <label>مسارات صفحات المنتج (افصل بينها بفواصل)<input value={productPatterns} onChange={e=>setProductPatterns(e.target.value)} placeholder="/products/,/product/,/p/"/></label>
+            <p className="admin-footnote">يجرد روابط المنتجات من خرائط Sitemap المعلنة في robots.txt، ويستورد حتى 50 صفحة في الدورة مع حفظ موضع الاستكمال. يقرأ صفحات المنتجات المسموح بها فقط، ويستبعد كل ما ليس غذائياً. يبقى الموصل مخططاً حتى التحقق من موافقة المتجر ونجاح فحص robots.txt.</p>
+          </>
         ) : sourceProvider === "store_crawler" ? (
           <>
             <label>قالب رابط البحث داخل المتجر<input value={searchTemplate} onChange={e=>setSearchTemplate(e.target.value)} placeholder="/search?q={query}" required/></label>

@@ -12,6 +12,11 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  "previews": {
+    "vars": {
+      "COLLECTOR_URL": "https://api-qaren.mzaiabot.bid"
+    }
+  },
   "observability": {
     "enabled": true
   }

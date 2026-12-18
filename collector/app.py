@@ -13,7 +13,8 @@ import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from muwazin import extract_browse_products, normalize_barcode_result
-from store_crawler import crawl_store_products
+from store_crawler import crawl_store_products, crawl_store_catalog
+from food_filter import is_food_product
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
 
@@ -191,6 +192,10 @@ def fetch_muwazin_items(client, connector, max_products=20):
                 if not page and next_cursor:
                     raise ValueError("أعاد Muwazin صفحة كتالوج فارغة مع مؤشر متابعة؛ أوقفنا الاستيراد لتجنب حلقة لا نهائية.")
                 for provider_product in page:
+                    provider_name = provider_product.get("name") or {}
+                    provider_title = provider_name.get("ar") or provider_name.get("en") if isinstance(provider_name, dict) else str(provider_name or "")
+                    if not is_food_product(provider_title, provider_product.get("category")):
+                        continue
                     barcode = str(provider_product.get("barcode") or "").strip()
                     if not barcode:
                         continue
@@ -257,6 +262,18 @@ def collect_one(connector_id: str):
             if config.get("provider") == "muwazin":
                 items = fetch_muwazin_items(client, connector, max_products=int(config.get("max_products_per_run", 20)))
                 mapping = {}
+            elif config.get("provider") == "store_catalog_crawler":
+                store_url = safe_feed_url(config.get("store_url", ""))
+                catalog_result = crawl_store_catalog(store_url, config)
+                items = catalog_result["items"]
+                if catalog_result["done"]:
+                    config["catalog_complete"] = True
+                    config.pop("catalog_offset", None)
+                else:
+                    config["catalog_complete"] = False
+                    config["catalog_offset"] = catalog_result["next_offset"]
+                api_patch(client, "store_connectors", {"id": f"eq.{connector_id}"}, {"config": config})
+                mapping = {}
             elif config.get("provider") == "store_crawler":
                 store_url = safe_feed_url(config.get("store_url", ""))
                 page_size = max(1, min(int(config.get("max_search_queries", 10)), 30))
@@ -271,7 +288,6 @@ def collect_one(connector_id: str):
                     catalog_params["id"] = f"gt.{last_product_id}"
                 catalog = api_get(client, "products", catalog_params)
                 if not catalog and last_product_id:
-                    # Wrap to the beginning once the last page has been reached.
                     config.pop("last_product_id", None)
                     catalog_params.pop("id", None)
                     catalog = api_get(client, "products", catalog_params)
@@ -295,6 +311,9 @@ def collect_one(connector_id: str):
                 try:
                     external_id = mapped(item, mapping, "external_id")
                     title = mapped(item, mapping, "title")
+                    category = mapped(item, mapping, "category")
+                    if not is_food_product(title, category):
+                        continue
                     product_url = mapped(item, mapping, "product_url")
                     price = mapped(item, mapping, "price")
                     barcode = mapped(item, mapping, "barcode")
@@ -354,19 +373,27 @@ def collect_one(connector_id: str):
             log_sync(client, job_id, connector["store_id"], "error", "فشلت مزامنة مصدر الأسعار", {"error": str(exc)[:1000]})
             raise
 
+def connector_min_interval_minutes(item):
+    """Use a shorter cadence while a bounded catalog import is still in progress."""
+    config = item.get("config") or {}
+    if config.get("provider") == "store_catalog_crawler" and not config.get("catalog_complete", False):
+        return max(15, min(int(config.get("initial_import_interval_minutes", 15)), 60))
+    return max(15, int(item["min_interval_minutes"]))
+
+
 def connector_is_due(item, now=None):
     now = now or datetime.now(timezone.utc)
     last = item.get("last_attempt_at") or item.get("last_success_at")
     if not last:
         return True
     last_at = datetime.fromisoformat(last.replace("Z", "+00:00"))
-    return now - last_at >= timedelta(minutes=int(item["min_interval_minutes"]))
+    return now - last_at >= timedelta(minutes=connector_min_interval_minutes(item))
 
 
 def collect_due():
     now = datetime.now(timezone.utc)
     with httpx.Client(timeout=20) as client:
-        connectors = api_get(client, "store_connectors", {"status": "eq.active", "select": "id,min_interval_minutes,last_attempt_at,last_success_at", "limit": "200"})
+        connectors = api_get(client, "store_connectors", {"status": "eq.active", "select": "id,min_interval_minutes,last_attempt_at,last_success_at,config", "limit": "200"})
     attempted = succeeded = failed = 0
     for item in connectors:
         if connector_is_due(item, now):
