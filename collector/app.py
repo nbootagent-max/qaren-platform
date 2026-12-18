@@ -306,6 +306,10 @@ def collect_one(connector_id: str):
                 if not isinstance(items, list):
                     raise ValueError("يجب أن يحتوي JSON على مصفوفة منتجات في المسار المحدد.")
                 mapping = config.get("field_mapping") or {}
+            food_categories = api_get(client, "categories", {"slug": "eq.food-beverages", "select": "id", "limit": "1"})
+            if not food_categories:
+                raise ValueError("تصنيف الأغذية والمشروبات غير موجود في قاعدة البيانات.")
+            food_category_id = food_categories[0]["id"]
             seen = changed = errors = 0
             synced_store_ids = set()
             for item in items:
@@ -363,6 +367,7 @@ def collect_one(connector_id: str):
                                 "brand": mapped(item, mapping, "brand"),
                                 "model": mapped(item, mapping, "model"),
                                 "image_url": mapped(item, mapping, "image_url"),
+                                "category_id": food_category_id,
                                 "status": "active",
                                 "normalized_name": str(title).strip().lower()
                             })
@@ -373,6 +378,7 @@ def collect_one(connector_id: str):
                     if canonical:
                         api_patch(client, "products", {"id": f"eq.{product_id}"}, {
                             "status": "active",
+                            "category_id": food_category_id,
                             "image_url": canonical.get("image_url") or mapped(item, mapping, "image_url"),
                             "updated_at": datetime.now(timezone.utc).isoformat()
                         })
