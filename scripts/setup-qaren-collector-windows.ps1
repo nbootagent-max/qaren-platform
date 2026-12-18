@@ -85,7 +85,7 @@ if ($listener) {
     Start-Sleep -Seconds 2
 }
 
-$runner = Join-Path $PSScriptRoot "run-qaren-collector-windows.ps1"
+$runner = Join-Path $root "scripts\run-qaren-collector-windows.ps1"
 $actionArgs = '-NoProfile -ExecutionPolicy Bypass -File "' + $runner + '"'
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $actionArgs -WorkingDirectory $root
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
