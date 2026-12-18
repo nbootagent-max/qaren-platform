@@ -82,6 +82,15 @@ def _walk_json(value):
                 yield from _walk_json(value[key])
 
 
+def _robots_parser(status: int, robots_text: str) -> RobotFileParser:
+    """Fail closed unless robots.txt is readable and non-empty."""
+    if status != 200 or not robots_text.strip():
+        raise ValueError("robots.txt غير متاح أو فارغ.")
+    parser = RobotFileParser()
+    parser.parse(robots_text.splitlines())
+    return parser
+
+
 def _product_offers(jsonld_scripts: list[str]) -> list[dict]:
     found = []
     for raw in jsonld_scripts:
@@ -142,20 +151,38 @@ def discover_store_sources(website_url: str) -> dict:
     with httpx.Client(timeout=httpx.Timeout(12.0, connect=5.0), follow_redirects=False, trust_env=False) as client:
         robots_url = urljoin(origin + "/", "robots.txt")
         robots_text = ""
+        robots_status = None
         try:
-            status, robots_text, _ = _read_limited(client, robots_url, host)
-            diagnostics.append({"check": "robots_txt", "status": status})
+            robots_status, robots_text, _ = _read_limited(client, robots_url, host)
+            diagnostics.append({"check": "robots_txt", "status": robots_status})
         except Exception as exc:
             diagnostics.append({"check": "robots_txt", "status": "unavailable", "detail": str(exc)[:180]})
 
-        parser = RobotFileParser()
-        parser.set_url(robots_url)
-        parser.parse(robots_text.splitlines())
+        try:
+            parser = _robots_parser(robots_status, robots_text)
+            parser.set_url(robots_url)
+        except ValueError:
+            return {
+                "website_url": origin,
+                "host": host,
+                "candidates": [],
+                "product_samples": [],
+                "sitemap_url_count": 0,
+                "diagnostics": diagnostics,
+                "notes": [
+                    "توقف الاكتشاف لأن robots.txt غير متاح أو غير قابل للقراءة؛ لم تتم زيارة صفحات أخرى.",
+                    "وجود مصدر مكتشف لا يعني الإذن بإعادة استخدام بياناته تجارياً؛ يلزم التحقق من شروط المتجر أو موافقته."
+                ]
+            }
+
         sitemap_urls = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots_text)
         if not sitemap_urls:
             sitemap_urls = [urljoin(origin + "/", "sitemap.xml")]
         sitemap_seen = []
         for sitemap in sitemap_urls[:5]:
+            if not parser.can_fetch(USER_AGENT, sitemap):
+                diagnostics.append({"check": "sitemap", "url": sitemap, "status": "blocked_by_robots"})
+                continue
             try:
                 status, xml_text, content_type = _read_limited(client, sitemap, host)
                 if status == 200 and ("xml" in content_type or xml_text.lstrip().startswith("<?xml") or "<urlset" in xml_text[:500]):

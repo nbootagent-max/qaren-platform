@@ -16,10 +16,11 @@ from urllib.parse import quote, urljoin, urlparse, urlunparse
 from xml.etree import ElementTree
 
 import httpx
+from food_filter import is_food_product
 
 USER_AGENT = "QarenPriceCollector/1.0 (+https://qaren.mzaiabot.bid/bot)"
 MAX_PAGE_BYTES = 1_500_000
-PRODUCT_PATH_RE = re.compile(r"/(?:product|products|item|items|p)/", re.I)
+PRODUCT_PATH_RE = re.compile(r"/(?:product|products|item|items|p)/|/p\d+(?:/|$)", re.I)
 
 
 class PageParser(HTMLParser):
@@ -93,6 +94,15 @@ def _read(client: httpx.Client, url: str, host: str) -> tuple[int, str, str]:
                 raise ValueError("تجاوزت الصفحة الحد المسموح لحجم الاستجابة.")
             chunks.append(chunk)
         return response.status_code, b"".join(chunks).decode(response.encoding or "utf-8", errors="replace"), response.headers.get("content-type", "")
+
+
+def _robots_parser(status: int, robots_text: str) -> RobotFileParser:
+    """Fail closed unless a readable, non-empty robots.txt was returned."""
+    if status != 200 or not robots_text.strip():
+        raise ValueError("robots.txt غير متاح أو فارغ.")
+    parser = RobotFileParser()
+    parser.parse(robots_text.splitlines())
+    return parser
 
 
 def _nodes(value):
@@ -189,7 +199,7 @@ def _products(parser: PageParser, page_url: str) -> list[dict]:
 
 def _product_links(parser: PageParser, base_url: str, host: str, patterns: list[str]) -> list[str]:
     found = []
-    regexes = [re.compile(p, re.I) for p in patterns] if patterns else [PRODUCT_PATH_RE]
+    regexes = [PRODUCT_PATH_RE, *[re.compile(p, re.I) for p in patterns]]
     for href in parser.links:
         url = urljoin(base_url, href)
         parsed = urlparse(url)
@@ -201,6 +211,102 @@ def _product_links(parser: PageParser, base_url: str, host: str, patterns: list[
                 found.append(clean)
     return found
 
+
+
+def _sitemap_entries(xml_text: str) -> tuple[bool, list[str]]:
+    """Return (is_sitemap_index, loc URLs) from a sitemap XML document."""
+    root = ElementTree.fromstring(xml_text)
+    root_kind = root.tag.rsplit("}", 1)[-1].lower()
+    is_index = root_kind == "sitemapindex"
+    entries = []
+    for element in root.iter():
+        if element.tag.rsplit("}", 1)[-1].lower() == "loc" and element.text:
+            value = element.text.strip()
+            if value:
+                entries.append(value)
+    return is_index, entries
+
+
+def crawl_store_catalog(store_url: str, config: dict) -> dict:
+    """Read a bounded slice of all public product URLs exposed by permitted sitemaps."""
+    host = _host(store_url)
+    parsed = urlparse(store_url)
+    origin = urlunparse((parsed.scheme, parsed.netloc, "", "", "", ""))
+    robots_url = origin + "/robots.txt"
+    max_pages = max(1, min(int(config.get("max_product_pages", 50)), 100))
+    max_sitemaps = max(1, min(int(config.get("max_sitemaps", 10)), 20))
+    max_discovered = max(100, min(int(config.get("max_discovered_pages", 20000)), 50000))
+    delay = max(2.0, min(float(config.get("request_delay_seconds", 3)), 30.0))
+    offset = max(0, int(config.get("catalog_offset", 0)))
+    product_patterns = config.get("product_url_patterns") or []
+    product_regexes = [PRODUCT_PATH_RE, *[re.compile(p, re.I) for p in product_patterns]]
+
+    with httpx.Client(timeout=httpx.Timeout(18.0, connect=6.0), follow_redirects=False, trust_env=False) as client:
+        status, robots_text, _ = _read(client, robots_url, host)
+        parser = _robots_parser(status, robots_text)
+        parser.set_url(robots_url)
+
+        declared = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots_text)
+        pending = declared[:max_sitemaps] if declared else [origin + "/sitemap.xml"]
+        visited_sitemaps: set[str] = set()
+        product_urls: list[str] = []
+        while pending and len(visited_sitemaps) < max_sitemaps and len(product_urls) < max_discovered:
+            sitemap_url = pending.pop(0)
+            if sitemap_url in visited_sitemaps:
+                continue
+            if urlparse(sitemap_url).scheme != "https" or urlparse(sitemap_url).hostname != host:
+                continue
+            if not parser.can_fetch(USER_AGENT, sitemap_url):
+                continue
+            visited_sitemaps.add(sitemap_url)
+            status, xml_text, _ = _read(client, sitemap_url, host)
+            if status != 200 or not xml_text.strip():
+                continue
+            try:
+                is_index, entries = _sitemap_entries(xml_text)
+            except ElementTree.ParseError:
+                continue
+            for entry in entries:
+                if urlparse(entry).scheme != "https" or urlparse(entry).hostname != host:
+                    continue
+                if is_index:
+                    if entry not in visited_sitemaps and entry not in pending and len(visited_sitemaps) + len(pending) < max_sitemaps:
+                        pending.append(entry)
+                else:
+                    path = urlparse(entry).path
+                    if any(rx.search(path) for rx in product_regexes) and parser.can_fetch(USER_AGENT, entry):
+                        product_urls.append(entry)
+                if len(product_urls) >= max_discovered:
+                    break
+
+        product_urls = list(dict.fromkeys(product_urls))
+        if not product_urls:
+            raise ValueError("لم يعثر جامع قارن على روابط منتجات غذائية في خرائط الموقع المسموح بها.")
+        if len(product_urls) >= max_discovered:
+            raise ValueError("بلغت خرائط الموقع حد الاكتشاف الآمن؛ يلزم تقسيم المصدر إلى خرائط أصغر قبل إكمال الجرد.")
+        page_urls = product_urls[offset:offset + max_pages]
+        items_by_url: dict[str, dict] = {}
+        for page_url in page_urls:
+            if not parser.can_fetch(USER_AGENT, page_url):
+                continue
+            status, html, _ = _read(client, page_url, host)
+            if status == 200:
+                page_parser = PageParser()
+                page_parser.feed(html)
+                for item in _products(page_parser, page_url):
+                    if item.get("title") and is_food_product(item["title"], item.get("category")):
+                        items_by_url[item["product_url"]] = item
+            time.sleep(delay)
+
+    next_offset = offset + len(page_urls)
+    done = next_offset >= len(product_urls)
+    return {
+        "items": list(items_by_url.values()),
+        "next_offset": None if done else next_offset,
+        "done": done,
+        "product_urls_discovered": len(product_urls),
+        "product_pages_checked": len(page_urls),
+    }
 
 def crawl_store_products(store_url: str, config: dict, products: list[dict]) -> list[dict]:
     """Search a store for known Qaren products, then parse permitted product pages."""
@@ -221,12 +327,13 @@ def crawl_store_products(store_url: str, config: dict, products: list[dict]) -> 
     with httpx.Client(timeout=httpx.Timeout(18.0, connect=6.0), follow_redirects=False, trust_env=False) as client:
         try:
             status, robots_text, _ = _read(client, robots_url, host)
-            parser.parse(robots_text.splitlines() if status == 200 else [])
+            parser = _robots_parser(status, robots_text)
+            parser.set_url(robots_url)
         except PermissionError:
             raise
-        except Exception:
-            # If robots.txt cannot be read, do not assume permission to crawl.
-            raise ValueError("تعذر قراءة robots.txt؛ لم يبدأ جامع الأسعار.")
+        except Exception as exc:
+            # Fail closed: an unavailable or unreadable robots.txt is not permission.
+            raise ValueError("تعذر قراءة robots.txt؛ لم يبدأ جامع الأسعار.") from exc
 
         if not parser.can_fetch(USER_AGENT, origin + "/"):
             raise PermissionError("سياسة robots.txt تمنع جامع قارن من زيارة المتجر.")
@@ -288,7 +395,7 @@ def crawl_store_products(store_url: str, config: dict, products: list[dict]) -> 
             page_parser.feed(html)
             for item in _products(page_parser, page_url):
                 _same_host_url(item["product_url"], host)
-                if item["title"]:
+                if item["title"] and is_food_product(item["title"], item.get("category")):
                     results[item["product_url"]] = item
             time.sleep(delay)
 
