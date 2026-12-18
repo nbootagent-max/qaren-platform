@@ -15,6 +15,11 @@ if ($gitStatus) {
 
 git fetch origin
 if ($LASTEXITCODE -ne 0) { throw "git fetch failed." }
+git switch main
+if ($LASTEXITCODE -ne 0) {
+    git switch --track -c main origin/main
+    if ($LASTEXITCODE -ne 0) { throw "Could not switch to the main branch." }
+}
 git pull --ff-only origin main
 if ($LASTEXITCODE -ne 0) { throw "Could not fast-forward to origin/main." }
 
