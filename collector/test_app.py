@@ -9,6 +9,7 @@ os.environ.setdefault("WORKER_TOKEN", "test-only-placeholder")
 from app import connector_is_due, connector_min_interval_minutes, get_path, mapped, safe_feed_url, store_allows_collection
 from discovery import DiscoveryHTMLParser, _product_offers, validate_public_https_url
 from muwazin import extract_browse_products, normalize_barcode_result
+from food_filter import is_food_product
 
 
 class CollectorHelpersTest(unittest.TestCase):
@@ -35,6 +36,14 @@ class CollectorHelpersTest(unittest.TestCase):
 
     def test_archived_store_cannot_sync(self):
         self.assertFalse(store_allows_collection("archived"))
+
+    def test_food_filter_accepts_grocery_products(self):
+        self.assertTrue(is_food_product("جالكسي شوكولاتة بالحليب 30 جم"))
+        self.assertTrue(is_food_product("Lay’s Chili Potato Chips 155g"))
+
+    def test_food_filter_rejects_sanitary_products(self):
+        self.assertFalse(is_food_product("أولويز فوط صحية نسائية 50 فوطة"))
+        self.assertFalse(is_food_product("Always Sanitary Pads 50 count"))
 
     def test_connector_without_previous_run_is_due(self):
         self.assertTrue(connector_is_due({"min_interval_minutes": 60}))
