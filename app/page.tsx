@@ -1,15 +1,5 @@
 import { ProductSearch } from "@/components/product-search";
-
-const categories = [
-  ["الإلكترونيات", "هواتف، حواسيب، وأجهزة", "⌁"],
-  ["المنزل والمطبخ", "أثاث وأدوات منزلية", "⌂"],
-  ["الأغذية والمشروبات", "احتياجاتك اليومية", "◉"],
-  ["الجمال والعناية", "عناية شخصية وعطور", "✳"],
-  ["الأزياء", "ملابس وأحذية وإكسسوارات", "◇"],
-  ["السيارات", "قطع وإكسسوارات", "↗"],
-  ["الأطفال", "مستلزمات وألعاب", "♡"],
-  ["الرياضة", "معدات ولياقة", "⚑"],
-];
+import { ProductCatalog } from "@/components/product-catalog";
 
 export default function HomePage() {
   return (
@@ -30,10 +20,7 @@ export default function HomePage() {
         </div>
       </section>
       <section className="stats"><div><b>كل الفئات</b><span>من التقنية إلى احتياجات المنزل</span></div><div><b>سعر واحد؟ لا!</b><span>شاهد خيارات متعددة للمنتج</span></div><div><b>قرار أوضح</b><span>قارن ثم انتقل للمتجر</span></div></section>
-      <section className="categories section" id="categories">
-        <div className="section-heading"><div><div className="eyebrow">اكتشف ما تبحث عنه</div><h2>تسوّق حسب <em>التصنيف</em></h2></div><p>منصة واحدة لمقارنة أسعار مختلف المنتجات.</p></div>
-        <div className="category-grid">{categories.map(([name, desc, icon])=><a className="category" href="#search" key={name}><span className="category-icon">{icon}</span><strong>{name}</strong><small>{desc}</small><span className="arrow">↙</span></a>)}</div>
-      </section>
+      <ProductCatalog/>
       <section className="how section" id="how"><div className="eyebrow">بكل بساطة</div><h2>ثلاث خطوات لشراء <em>أذكى</em></h2><div className="steps"><article><b>01</b><h3>ابحث عن المنتج</h3><p>اكتب اسم المنتج أو الماركة أو الباركود للعثور عليه.</p></article><article><b>02</b><h3>قارن الأسعار</h3><p>شاهد عروض المتاجر وتفاصيل المنتج وتاريخ تحديث السعر.</p></article><article><b>03</b><h3>اختر متجرك</h3><p>انتقل إلى المتجر مباشرة وأكمل عملية الشراء.</p></article></div></section>
       <footer id="about"><a className="brand" href="/">قارن<span>.</span></a><p>قرار شراء أفضل يبدأ بمعلومة أوضح.</p><small>© {new Date().getFullYear()} قارن. جميع الحقوق محفوظة.</small></footer>
     </main>
