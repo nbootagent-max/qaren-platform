@@ -31,9 +31,9 @@ export function ProductCatalog() {
         if (productResult.error) throw productResult.error;
         const baseProducts = (productResult.data ?? []) as Product[];
         const ids = baseProducts.map((p) => p.id);
-        const [listingResult] = ids.length ? await Promise.all([
-          supabase.from("store_products").select("id,product_id,title_at_store,product_url,image_url,stores(name_ar)").in("product_id", ids).eq("status", "active"),
-        ]) : [{ data: [], error: null }];
+        const listingResult = ids.length
+          ? await supabase.from("store_products").select("id,product_id,title_at_store,product_url,image_url,stores(name_ar)").in("product_id", ids).eq("status", "active")
+          : { data: [], error: null };
         if (listingResult.error) throw listingResult.error;
         const listings = listingResult.data ?? [];
         const listingIds = listings.map((l) => l.id);
@@ -42,13 +42,23 @@ export function ProductCatalog() {
           : { data: [], error: null };
         if (priceResult.error) throw priceResult.error;
         const latest = new Map<string, Price>();
-        for (const price of (priceResult.data ?? []) as Price[]) if (!latest.has(price.store_product_id)) latest.set(price.store_product_id, price);
+        for (const price of (priceResult.data ?? []) as Price[]) {
+          if (!latest.has(price.store_product_id)) latest.set(price.store_product_id, price);
+        }
         const cards: ProductCard[] = baseProducts.map((product) => ({
           ...product,
           listings: listings.filter((l) => l.product_id === product.id).map((listing) => {
             const store = Array.isArray(listing.stores) ? listing.stores[0] : listing.stores;
             const price = latest.get(listing.id);
-            return { id: listing.id, store: store?.name_ar ?? "متجر", title: listing.title_at_store, url: listing.product_url, image: listing.image_url, price: price ? Number(price.price) : null, observedAt: price?.observed_at ?? null };
+            return {
+              id: listing.id,
+              store: store?.name_ar ?? "متجر",
+              title: listing.title_at_store,
+              url: listing.product_url,
+              image: listing.image_url,
+              price: price ? Number(price.price) : null,
+              observedAt: price?.observed_at ?? null,
+            };
           }),
         }));
         if (!alive) return;
@@ -63,7 +73,7 @@ export function ProductCatalog() {
         if (alive) setBusy(false);
       }
     }
-    load();
+    void load();
     return () => { alive = false; };
   }, []);
 
@@ -77,7 +87,7 @@ export function ProductCatalog() {
   const selectedName = categories.find((c) => c.id === selected)?.name_ar ?? "المنتجات";
 
   return <section className="catalog-section section" id="categories">
-    <div className="section-heading"><div><div className="eyebrow">تصفح المنتجات</div><h2>قائمة المنتجات <em>حسب القسم</em></h2></div><p>اختر القسم لعرض المنتجات وأسعارها في المتاجر.</p></div>
+    <div className="section-heading"><div><div className="eyebrow">تصفح المنتجات</div><h2>قائمة المنتجات <em>حسب القسم</em></h2></div><p>كل منتج وأسفله سعره في كل متجر متاح.</p></div>
     {error && <p className="search-message" role="alert">تعذر تحميل المنتجات: {error}</p>}
     <div className="catalog-layout">
       <aside className="catalog-categories" aria-label="أقسام المنتجات">
@@ -89,7 +99,9 @@ export function ProductCatalog() {
         <div className="catalog-title"><h3>{selectedName}</h3><span>{visibleProducts.length} منتج</span></div>
         {busy ? <p className="catalog-empty">جارٍ تحميل المنتجات…</p> : visibleProducts.length === 0 ? <p className="catalog-empty">لا توجد منتجات منشورة في هذا القسم حالياً.</p> :
           <div className="catalog-grid">{visibleProducts.map((product) => {
-            const best = product.listings.filter((l) => l.price !== null).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity))[0];
+            const sortedListings = [...product.listings].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+            const priced = sortedListings.filter((listing) => listing.price !== null);
+            const best = priced[0];
             const displayImage = product.image_url ?? product.listings.find((listing) => listing.image)?.image;
             return <article className="catalog-product" key={product.id}>
               <a className="catalog-product-image" href={"/product/" + product.id}>
@@ -98,12 +110,30 @@ export function ProductCatalog() {
               <div className="catalog-product-info">
                 {product.brand && <small className="catalog-brand">{product.brand}</small>}
                 <a className="catalog-product-name" href={"/product/" + product.id}>{product.name_ar}</a>
-                {best ? <div className="catalog-best-price"><b>{best.price!.toFixed(2)} ر.س</b><small>الأقل في {best.store}</small></div> : <div className="catalog-best-price"><small>السعر غير متاح حالياً</small></div>}
-                <a className="catalog-compare-link" href={"/product/" + product.id}>عرض الأسعار ومقارنتها ←</a>
+                {best ? <div className="catalog-best-price"><b>{best.price!.toFixed(2)} ر.س</b><small>أقل سعر لدى {best.store}</small></div> : <div className="catalog-best-price"><small>لا يوجد سعر مسجل حالياً</small></div>}
+                <div aria-label="أسعار المنتج في المتاجر" style={{ display: "grid", gap: 0, marginTop: 12, borderTop: "1px solid #e5ebe6" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", padding: "9px 0", fontSize: 12, color: "#718078" }}>
+                    <b>المتجر</b><b>السعر</b>
+                  </div>
+                  {sortedListings.length ? sortedListings.map((listing) => {
+                    const isBest = listing.price !== null && listing.price === best?.price;
+                    return <div key={listing.id} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", alignItems: "center", gap: 8, padding: "9px 0", borderTop: "1px solid #edf1ed", fontSize: 12 }}>
+                      <span style={{ minWidth: 0 }}>
+                        <span style={{ display: "block", fontWeight: 600 }}>{listing.store}</span>
+                        {listing.observedAt && <small style={{ display: "block", color: "#89958d", marginTop: 3 }}>تحديث: {new Date(listing.observedAt).toLocaleDateString("ar-SA")}</small>}
+                      </span>
+                      <span style={{ display: "flex", alignItems: "center", gap: 7, whiteSpace: "nowrap" }}>
+                        <b style={{ color: isBest ? "#176b50" : "#26372e" }}>{listing.price !== null ? listing.price.toFixed(2) + " ر.س" : "غير متوفر"}</b>
+                        <a href={listing.url} target="_blank" rel="noreferrer" aria-label={"زيارة " + listing.store} title={"زيارة " + listing.store} style={{ color: "#176b50", textDecoration: "underline" }}>زيارة</a>
+                      </span>
+                    </div>;
+                  }) : <small style={{ padding: "10px 0", color: "#718078" }}>لا توجد عروض متاجر مسجلة.</small>}
+                </div>
+                <a className="catalog-compare-link" href={"/product/" + product.id}>تفاصيل المقارنة وسجل الأسعار ←</a>
               </div>
             </article>;
           })}</div>}
-        <p className="catalog-footnote">تُعرض المنتجات المنشورة فقط، وتُحدّث الأسعار عند وصول بيانات جديدة من المتاجر.</p>
+        <p className="catalog-footnote">تُعرض المنتجات والعروض المنشورة فقط. الأسعار حسب آخر رصد مسجل وقد تتغير لدى المتجر.</p>
       </div>
     </div>
   </section>;
