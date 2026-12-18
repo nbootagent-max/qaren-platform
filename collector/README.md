@@ -4,14 +4,15 @@
 
 ## تشغيل Windows
 
-**إعداد تلقائي لمرة واحدة (مستحسن):** من مجلد المشروع الرئيسي افتح PowerShell ونفّذ:
+**إعداد تلقائي لمرة واحدة (مستحسن):** افتح PowerShell والصق الأوامر التالية. يستخدم المسار الافتراضي `Desktop\qaren-platform-windows`، ويمكن تغييره بتمرير `-ProjectPath`:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\setup-qaren-collector-windows.ps1
+Invoke-WebRequest "https://raw.githubusercontent.com/nbootagent-max/qaren-platform/main/scripts/setup-qaren-collector-windows.ps1" -OutFile "$env:TEMP\setup-qaren-collector.ps1"
+& "$env:TEMP\setup-qaren-collector.ps1"
 ```
 
-يقوم السكربت بتحديث النسخة من `main` دون حذف التعديلات المحلية، وإنشاء بيئة Python 3.12، وتثبيت المتطلبات، وتشغيل الاختبارات، ثم إنشاء مهمة مجدولة باسم `Qaren Price Collector` تعمل عند تسجيل الدخول وتبدأ الجامع. يحتفظ بملف `.env.collector` ولا يطبعه أو يرفعه إلى Git. إذا كان المنفذ 8088 مستخدماً من برنامج آخر فلن يوقفه.
+إذا كان المجلد موجوداً وليس نسخة Git، يحفظه السكربت باسم احتياطي، وينسخ منه `.env.collector` إن وُجد، ثم ينزّل النسخة الرسمية. بعد ذلك ينشئ بيئة Python 3.12، ويثبت المتطلبات، ويشغّل الاختبارات، ثم ينشئ مهمة مجدولة باسم `Qaren Price Collector` تبدأ عند تسجيل الدخول. لا يطبع مفاتيحك ولا يرفعها إلى Git. إذا كان المنفذ 8088 مستخدماً من برنامج آخر فلن يوقفه.
 
 للتثبيت اليدوي من PowerShell في مجلد المشروع:
 
