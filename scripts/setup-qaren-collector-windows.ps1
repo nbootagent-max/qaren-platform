@@ -1,11 +1,30 @@
+param(
+    [string]$ProjectPath = (Join-Path $env:USERPROFILE "Desktop\qaren-platform-windows")
+)
 $ErrorActionPreference = "Stop"
-$root = Split-Path -Parent $PSScriptRoot
-Set-Location $root
+$root = [System.IO.Path]::GetFullPath($ProjectPath)
 
 Write-Host "Qaren Collector Windows setup" -ForegroundColor Cyan
 if (-not (Test-Path (Join-Path $root ".git"))) {
-    throw "This folder is not a Git clone. Download/clone the qaren-platform repository first."
+    $backupEnv = $null
+    if (Test-Path $root) {
+        $existingEnv = Join-Path $root ".env.collector"
+        $backupPath = "$root.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+        if (Test-Path $existingEnv) {
+            $backupEnv = Join-Path $env:TEMP ("qaren-env-" + [guid]::NewGuid().ToString("N") + ".txt")
+            Copy-Item $existingEnv $backupEnv
+        }
+        Move-Item $root $backupPath
+        Write-Host "Existing folder preserved at: $backupPath" -ForegroundColor Yellow
+    }
+    git clone https://github.com/nbootagent-max/qaren-platform.git $root
+    if ($LASTEXITCODE -ne 0) { throw "Could not clone qaren-platform." }
+    if ($backupEnv) {
+        Copy-Item $backupEnv (Join-Path $root ".env.collector") -Force
+        Remove-Item $backupEnv -Force
+    }
 }
+Set-Location $root
 
 $gitStatus = git status --porcelain
 if ($LASTEXITCODE -ne 0) { throw "Git is not available or repository status could not be read." }
