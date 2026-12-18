@@ -330,25 +330,33 @@ def collect_one(connector_id: str):
                     canonical = None
                     confidence = 1.0
                     match_method = None
+                    candidates = api_get(client, "products", {
+                        "select": "id,name_ar,name_en,brand,model,image_url,status",
+                        "order": "created_at.asc",
+                        "limit": "1000"
+                    })
                     if existing_listing:
-                        product_id = existing_listing[0]["product_id"]
-                        rows = api_get(client, "products", {"id": f"eq.{product_id}", "select": "id,name_ar,image_url,status", "limit": "1"})
-                        canonical = rows[0] if rows else None
+                        current_id = existing_listing[0]["product_id"]
+                        current_rows = [row for row in candidates if row["id"] == current_id]
+                        current_product = current_rows[0] if current_rows else None
+                        alternatives = [row for row in candidates if row["id"] != current_id]
+                        alternative, alternative_score = find_name_match(str(title), alternatives)
+                        if alternative:
+                            # Reconcile previously imported per-store drafts with the shared canonical product.
+                            canonical = alternative
+                            product_id = canonical["id"]
+                            confidence = alternative_score
+                            match_method = "attribute_similarity"
+                        else:
+                            canonical = current_product
+                            product_id = current_id
+                            confidence = 1.0
+                            match_method = None
                     else:
-                        candidates = api_get(client, "products", {
-                            "select": "id,name_ar,name_en,brand,model,image_url,status",
-                            "order": "created_at.asc",
-                            "limit": "1000"
-                        })
                         canonical, confidence = find_name_match(str(title), candidates)
                         if canonical:
                             product_id = canonical["id"]
                             match_method = "attribute_similarity"
-                            api_patch(client, "products", {"id": f"eq.{product_id}"}, {
-                                "status": "active",
-                                "image_url": canonical.get("image_url") or mapped(item, mapping, "image_url"),
-                                "updated_at": datetime.now(timezone.utc).isoformat()
-                            })
                         else:
                             created = api_post(client, "products", {
                                 "name_ar": str(title)[:250],
@@ -362,6 +370,12 @@ def collect_one(connector_id: str):
                             canonical = {"id": product_id, "image_url": mapped(item, mapping, "image_url")}
                             match_method = None
                             confidence = 1.0
+                    if canonical:
+                        api_patch(client, "products", {"id": f"eq.{product_id}"}, {
+                            "status": "active",
+                            "image_url": canonical.get("image_url") or mapped(item, mapping, "image_url"),
+                            "updated_at": datetime.now(timezone.utc).isoformat()
+                        })
                     canonical_image = (canonical or {}).get("image_url") or mapped(item, mapping, "image_url")
                     if canonical_image and not (canonical or {}).get("image_url"):
                         api_patch(client, "products", {"id": f"eq.{product_id}"}, {"image_url": canonical_image})
