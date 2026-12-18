@@ -75,7 +75,7 @@ export function AdminDashboard() {
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [discoveryBusyStore, setDiscoveryBusyStore] = useState<string | null>(null);
-  const [discoveryReport, setDiscoveryReport] = useState<{ storeName: string; candidates: { kind: string; url: string; label: string; confidence: string; sample_count?: number }[]; diagnostics: { check: string; status: string; detail?: string }[]; notes: string[]; sitemap_url_count?: number; product_samples: { name: string; price: string; currency: string; gtin: string }[] } | null>(null);
+  const [discoveryReport, setDiscoveryReport] = useState<{ storeId: string; storeName: string; candidates: { kind: string; url: string; label: string; confidence: string; sample_count?: number }[]; diagnostics: { check: string; status: string; detail?: string }[]; notes: string[]; sitemap_url_count?: number; product_samples: { name: string; price: string; currency: string; gtin: string }[] } | null>(null);
 
   const loadDashboard = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
@@ -371,7 +371,7 @@ export function AdminDashboard() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "تعذر فحص مصادر المتجر.");
-      setDiscoveryReport({ storeName: store.name_ar, ...result });
+      setDiscoveryReport({ storeId: store.id, storeName: store.name_ar, ...result });
       setMessage("اكتمل الفحص. راجع المصادر المكتشفة؛ لم يتم تفعيل أي موصل أو نشر أي سعر تلقائياً.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "تعذر فحص المتجر.");
@@ -450,7 +450,7 @@ export function AdminDashboard() {
           <strong>{candidate.kind==="schema_product_offers"?"بيانات منتجات وأسعار منظمة":candidate.kind==="feed"?"موجز بيانات":"مؤشر منصة"}</strong>
           <span> · الثقة: {candidate.confidence}</span>
           <p>{candidate.label}</p><a href={candidate.url} target="_blank" rel="noreferrer">{candidate.url}</a>
-          {(candidate.kind === "schema_product_offers" || candidate.kind === "feed") && <button type="button" className="admin-quiet" onClick={() => prepareConnectorFromDiscovery(stores.find(item => item.name_ar === discoveryReport.storeName) ?? stores[0], candidate)}>تجهيز إعداد الموصل</button>}
+          {(candidate.kind === "schema_product_offers" || candidate.kind === "feed") && <button type="button" className="admin-quiet" onClick={() => prepareConnectorFromDiscovery(stores.find(item => item.id === discoveryReport.storeId)!, candidate)}>تجهيز إعداد الموصل</button>}
         </article>)}
         {discoveryReport.product_samples.length>0 && <div><h4>عينات أسعار مستخرجة (للمراجعة فقط)</h4>{discoveryReport.product_samples.slice(0,8).map((item,index)=><p key={index}>{item.name || "منتج بلا اسم"} — {item.price} {item.currency} {item.gtin ? "· باركود "+item.gtin : ""}</p>)}</div>}
         <details><summary>تفاصيل الفحص</summary>{discoveryReport.diagnostics.map((item,index)=><p key={index}>{item.check}: {item.status} {item.detail || ""}</p>)}</details>
