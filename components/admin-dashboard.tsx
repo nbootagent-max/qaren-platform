@@ -57,7 +57,7 @@ export function AdminDashboard() {
   const [feedUrl, setFeedUrl] = useState("");
   const [itemsPath, setItemsPath] = useState("products");
   const [fieldMapping, setFieldMapping] = useState('{"external_id":"id","title":"name","product_url":"url","price":"price","barcode":"gtin","brand":"brand","model":"model","image_url":"image","currency":"currency","availability":"availability"}');
-  const [counts, setCounts] = useState({ products: 0, listings: 0, connectors: 0 });
+  const [counts, setCounts] = useState({ products: 0, publishedProducts: 0, pendingProducts: 0, listings: 0, connectors: 0 });
   const [storeName, setStoreName] = useState("");
   const [storeUrl, setStoreUrl] = useState("");
   const [importStoreId, setImportStoreId] = useState("");
@@ -68,19 +68,21 @@ export function AdminDashboard() {
 
   const loadDashboard = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
-    const [storeResult, productResult, listingResult, connectorResult, connectorListResult, jobResult] = await Promise.all([
+    const [storeResult, productResult, publishedProductResult, pendingProductResult, listingResult, connectorResult, connectorListResult, jobResult] = await Promise.all([
       supabase.from("stores").select("id,name_ar,slug,website_url,status,currency,last_successful_sync_at").order("created_at", { ascending: false }),
       supabase.from("products").select("id", { count: "exact", head: true }),
+      supabase.from("products").select("id", { count: "exact", head: true }).eq("status", "active"),
+      supabase.from("products").select("id", { count: "exact", head: true }).eq("status", "draft"),
       supabase.from("store_products").select("id", { count: "exact", head: true }),
       supabase.from("store_connectors").select("id", { count: "exact", head: true }),
       supabase.from("store_connectors").select("id,store_id,connector_key,access_method,status,min_interval_minutes,max_interval_minutes,stores(name_ar)").order("created_at", { ascending: false }),
       supabase.from("scraping_jobs").select("id,status,job_type,products_seen,prices_changed,error_count,created_at").order("created_at", { ascending: false }).limit(8),
     ]);
-    const failure = storeResult.error || productResult.error || listingResult.error || connectorResult.error || connectorListResult.error || jobResult.error;
+    const failure = storeResult.error || productResult.error || publishedProductResult.error || pendingProductResult.error || listingResult.error || connectorResult.error || connectorListResult.error || jobResult.error;
     if (failure) throw failure;
     setStores((storeResult.data ?? []) as Store[]);
     setConnectors((connectorListResult.data ?? []) as unknown as Connector[]);
-    setCounts({ products: productResult.count ?? 0, listings: listingResult.count ?? 0, connectors: connectorResult.count ?? 0 });
+    setCounts({ products: productResult.count ?? 0, publishedProducts: publishedProductResult.count ?? 0, pendingProducts: pendingProductResult.count ?? 0, listings: listingResult.count ?? 0, connectors: connectorResult.count ?? 0 });
     setJobs((jobResult.data ?? []) as Job[]);
   }, []);
 
@@ -353,7 +355,7 @@ export function AdminDashboard() {
     <section className="admin-heading"><div><p className="admin-kicker">نظرة عامة</p><h1>إدارة المنصة</h1><p>إدارة المتاجر ومراقبة حالة البيانات ومهام التحديث.</p></div><span className="admin-role">مدير النظام</span></section>
     {message && <p className="admin-message" role="status">{message}</p>}
     <section className="admin-metrics">
-      <article><span>المنتجات</span><b>{counts.products}</b></article><article><span>عروض المتاجر</span><b>{counts.listings}</b></article><article><span>موصلات المتاجر</span><b>{counts.connectors}</b></article><article><span>المتاجر المسجلة</span><b>{stores.length}</b></article>
+      <article><span>إجمالي المنتجات</span><b>{counts.products}</b></article><article><span>منتجات منشورة</span><b>{counts.publishedProducts}</b></article><article><span>بانتظار المراجعة</span><b>{counts.pendingProducts}</b></article><article><span>عروض المتاجر</span><b>{counts.listings}</b></article><article><span>موصلات المتاجر</span><b>{counts.connectors}</b></article><article><span>المتاجر المسجلة</span><b>{stores.length}</b></article>
     </section>
     <section className="admin-panel"><div className="admin-panel-title"><div><h2>المتاجر</h2><p>أضف المتاجر التي ستُربط لاحقاً بمصادر أسعار موثوقة.</p></div></div>
       <form className="store-form" onSubmit={addStore}><label>اسم المتجر<input value={storeName} onChange={e=>setStoreName(e.target.value)} placeholder="مثال: متجر تجريبي" required/></label><label>رابط الموقع<input type="url" value={storeUrl} onChange={e=>setStoreUrl(e.target.value)} placeholder="https://example.com" required/></label><button disabled={busy}>إضافة متجر</button></form>
