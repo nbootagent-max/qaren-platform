@@ -9,9 +9,30 @@ os.environ.setdefault("WORKER_TOKEN", "test-only-placeholder")
 from app import connector_is_due, connector_min_interval_minutes, get_path, mapped, safe_feed_url, store_allows_collection
 from discovery import DiscoveryHTMLParser, _product_offers, validate_public_https_url
 from muwazin import extract_browse_products, normalize_barcode_result
+from product_matcher import find_name_match, name_similarity, size_signature
 
 
 class CollectorHelpersTest(unittest.TestCase):
+    def test_arabic_name_matching_ignores_diacritics_and_spacing(self):
+        self.assertGreaterEqual(name_similarity("حليب نستله 450 جرام", "حليب نستله 450 جم"), 0.90)
+
+    def test_size_difference_prevents_match(self):
+        self.assertEqual(name_similarity("تونة ريو ماري 4x80 جم", "تونة ريو ماري 6x80 جم"), 0.0)
+
+    def test_name_match_returns_best_unique_candidate(self):
+        candidate = {"id": "1", "name_ar": "أرز الوليمة بسمتي 10 كجم"}
+        match, score = find_name_match("أرز الوليمة بسمتي 10 كجم", [candidate])
+        self.assertEqual(match["id"], "1")
+        self.assertEqual(score, 1.0)
+
+    def test_ambiguous_name_match_is_not_auto_merged(self):
+        candidates = [
+            {"id": "1", "name_ar": "حليب كامل الدسم 1 لتر"},
+            {"id": "2", "name_ar": "حليب كامل الدسم 1 لتر"}
+        ]
+        match, _ = find_name_match("حليب كامل الدسم 1 لتر", candidates)
+        self.assertIsNone(match)
+
     def test_nested_items_path(self):
         self.assertEqual(get_path({"data": {"items": [1, 2]}}, "data.items"), [1, 2])
 
