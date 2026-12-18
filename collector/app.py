@@ -16,6 +16,7 @@ from muwazin import extract_browse_products, normalize_barcode_result
 from store_crawler import crawl_store_products, crawl_store_catalog
 from food_filter import is_food_product
 from product_matcher import find_name_match
+from kanbkam_authorized_feed import kanbkam_authorized_feed
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.collector")
 
@@ -260,7 +261,9 @@ def collect_one(connector_id: str):
         job = api_post(client, "scraping_jobs", {"store_id": connector["store_id"], "connector_id": connector_id, "job_type": "price_sync", "status": "running", "started_at": datetime.now(timezone.utc).isoformat()})
         job_id = job[0]["id"]
         try:
-            if config.get("provider") == "muwazin":
+            if config.get("provider") == "kanbkam_authorized_api":
+                items, mapping = kanbkam_authorized_feed(config)
+            elif config.get("provider") == "muwazin":
                 items = fetch_muwazin_items(client, connector, max_products=int(config.get("max_products_per_run", 20)))
                 mapping = {}
             elif config.get("provider") == "store_catalog_crawler":
