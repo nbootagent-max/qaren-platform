@@ -329,7 +329,7 @@ def collect_one(connector_id: str):
                     existing_listing = api_get(client, "store_products", {"store_id": f"eq.{item_store_id}", "external_id": f"eq.{external_id}", "select": "product_id", "limit": "1"})
                     canonical = None
                     confidence = 1.0
-                    match_method = "store_external_id"
+                    match_method = None
                     if existing_listing:
                         product_id = existing_listing[0]["product_id"]
                         rows = api_get(client, "products", {"id": f"eq.{product_id}", "select": "id,name_ar,image_url,status", "limit": "1"})
@@ -343,7 +343,7 @@ def collect_one(connector_id: str):
                         canonical, confidence = find_name_match(str(title), candidates)
                         if canonical:
                             product_id = canonical["id"]
-                            match_method = "name"
+                            match_method = "attribute_similarity"
                             api_patch(client, "products", {"id": f"eq.{product_id}"}, {
                                 "status": "active",
                                 "image_url": canonical.get("image_url") or mapped(item, mapping, "image_url"),
@@ -360,7 +360,7 @@ def collect_one(connector_id: str):
                             })
                             product_id = created[0]["id"]
                             canonical = {"id": product_id, "image_url": mapped(item, mapping, "image_url")}
-                            match_method = "new_canonical_name"
+                            match_method = None
                             confidence = 1.0
                     canonical_image = (canonical or {}).get("image_url") or mapped(item, mapping, "image_url")
                     if canonical_image and not (canonical or {}).get("image_url"):
