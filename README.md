@@ -5,7 +5,7 @@
 ## المتطلبات
 
 - Windows 10/11.
-- Node.js 20.9 أو أحدث.
+- Node.js 22 أو أحدث.
 - Python 3.12.
 - مشروع Supabase مع مخطط قاعدة البيانات وسياسات RLS.
 - مفتاح Supabase Publishable للواجهة فقط. لا تضع Secret أو `service_role` في متغيرات `NEXT_PUBLIC_*` أو Git.
