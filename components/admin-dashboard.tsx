@@ -75,6 +75,7 @@ export function AdminDashboard() {
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [discoveryBusyStore, setDiscoveryBusyStore] = useState<string | null>(null);
+  const [manualSyncId, setManualSyncId] = useState<string | null>(null);
   const [discoveryReport, setDiscoveryReport] = useState<{ store: Store; storeId: string; storeName: string; candidates: { kind: string; url: string; label: string; confidence: string; sample_count?: number }[]; diagnostics: { check: string; status: string; detail?: string }[]; notes: string[]; sitemap_url_count?: number; product_samples: { name: string; price: string; currency: string; gtin: string }[] } | null>(null);
 
   const loadDashboard = useCallback(async () => {
@@ -387,6 +388,30 @@ export function AdminDashboard() {
     setConnectors(items => items.map(item => item.id === connector.id ? { ...item, status } : item));
   }
 
+  async function runConnectorNow(connector: Connector) {
+    if (connector.status !== "active") {
+      setMessage("فعّل الموصل أولاً قبل تشغيل المزامنة اليدوية.");
+      return;
+    }
+    setManualSyncId(connector.id);
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/collect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connectorId: connector.id }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "تعذر تشغيل المزامنة.");
+      setMessage("تم إرسال طلب المزامنة. ستظهر النتيجة في سجل المهام بعد انتهاء الجمع.");
+      await loadDashboard();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "تعذر الاتصال بجامع الأسعار.");
+    } finally {
+      setManualSyncId(null);
+    }
+  }
+
   async function toggleStore(store: Store) {
     const supabase = getSupabaseBrowserClient();
     const next = store.status === "active" ? "archived" : "active";
@@ -496,7 +521,7 @@ export function AdminDashboard() {
         <button disabled={busy || !stores.some(s=>s.status!=="archived")}>تسجيل الموصل</button>
       </form>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>المتجر</th><th>المفتاح</th><th>المصدر</th><th>الحالة</th><th>الحد الأدنى</th><th>الحد الأقصى</th><th>إجراء</th></tr></thead><tbody>
-        {connectors.map(item=><tr key={item.id}><td>{item.stores?.name_ar??item.store_id}</td><td>{item.connector_key}</td><td>{item.access_method}</td><td>{item.status}</td><td>{item.min_interval_minutes} دقيقة</td><td>{item.max_interval_minutes} دقيقة</td><td><button className="admin-quiet" onClick={()=>setConnectorStatus(item,item.status==="active"?"paused":"active")}>{item.status==="active"?"إيقاف":item.status==="paused"?"استئناف":"تفعيل"}</button></td></tr>)}
+        {connectors.map(item=><tr key={item.id}><td>{item.stores?.name_ar??item.store_id}</td><td>{item.connector_key}</td><td>{item.access_method}</td><td>{item.status}</td><td>{item.min_interval_minutes} دقيقة</td><td>{item.max_interval_minutes} دقيقة</td><td><button className="admin-quiet" disabled={manualSyncId===item.id || item.status!=="active"} onClick={()=>runConnectorNow(item)}>{manualSyncId===item.id?"جارٍ الإرسال…":"مزامنة الآن"}</button> <button className="admin-quiet" onClick={()=>setConnectorStatus(item,item.status==="active"?"paused":"active")}>{item.status==="active"?"إيقاف":item.status==="paused"?"استئناف":"تفعيل"}</button></td></tr>)}
         {!connectors.length&&<tr><td colSpan={7}>لا توجد موصلات مسجلة بعد.</td></tr>}
       </tbody></table></div>
     </section>
