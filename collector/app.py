@@ -32,6 +32,12 @@ scheduler = AsyncIOScheduler(timezone="Asia/Riyadh")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        recovered = recover_stale_jobs()
+        if recovered:
+            log.warning("Recovered %s stale collection jobs", recovered)
+    except Exception:
+        log.exception("Could not recover stale collection jobs during startup")
     scheduler.add_job(
         collect_due,
         "interval",
@@ -108,6 +114,37 @@ def mapped(item, mapping, field):
 
 def log_sync(client, job_id, store_id, level, message, details=None):
     api_post(client, "sync_logs", {"job_id": job_id, "store_id": store_id, "level": level, "message": message, "details": details or {}})
+
+def listing_is_verified(confidence, match_method, canonical_status, existing_listing=None):
+    """Only publish a listing after a strong match to an already-published product or manual approval."""
+    if existing_listing and existing_listing.get("is_verified_match") is True:
+        return True
+    return match_method == "attribute_similarity" and canonical_status == "active" and float(confidence or 0) >= 0.90
+
+
+def recover_stale_jobs(max_age_minutes=60):
+    """Close jobs left running by a previous collector process after an unclean shutdown."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)).isoformat()
+    recovered = 0
+    with httpx.Client(timeout=20) as client:
+        jobs = api_get(client, "scraping_jobs", {
+            "status": "eq.running", "created_at": f"lt.{cutoff}",
+            "select": "id,store_id", "limit": "100"
+        })
+        for job in jobs:
+            finished_at = datetime.now(timezone.utc).isoformat()
+            try:
+                api_patch(client, "scraping_jobs", {"id": f"eq.{job['id']}"}, {
+                    "status": "failed", "error_count": 1,
+                    "error_summary": "توقفت عملية الجمع قبل تسجيل اكتمالها؛ أُغلقت المهمة القديمة عند إعادة تشغيل الخدمة.",
+                    "finished_at": finished_at
+                })
+                log_sync(client, job["id"], job.get("store_id"), "warning", "أُغلقت مهمة جمع قديمة متروكة بعد توقف سابق للخدمة")
+                recovered += 1
+            except Exception:
+                log.exception("Could not recover stale collection job %s", job.get("id"))
+    return recovered
+
 
 def store_allows_collection(status: str):
     """Draft stores may sync privately before being activated for public display."""
@@ -333,7 +370,7 @@ def collect_one(connector_id: str):
                         raise ValueError("السعر يجب أن يكون أكبر من صفر.")
                     safe_feed_url(product_url)
                     # Stable source identity first; cross-store identity is resolved by product name.
-                    existing_listing = api_get(client, "store_products", {"store_id": f"eq.{item_store_id}", "external_id": f"eq.{external_id}", "select": "product_id", "limit": "1"})
+                    existing_listing = api_get(client, "store_products", {"store_id": f"eq.{item_store_id}", "external_id": f"eq.{external_id}", "select": "product_id,is_verified_match,status,match_confidence", "limit": "1"})
                     canonical = None
                     confidence = 1.0
                     match_method = None
@@ -378,9 +415,10 @@ def collect_one(connector_id: str):
                             canonical = {"id": product_id, "image_url": mapped(item, mapping, "image_url")}
                             match_method = None
                             confidence = 1.0
+                    verified = listing_is_verified(confidence, match_method, (canonical or {}).get("status"), existing_listing[0] if existing_listing else None)
                     if canonical:
                         api_patch(client, "products", {"id": f"eq.{product_id}"}, {
-                            "status": "active",
+                            "status": "active" if verified else (canonical.get("status") or "draft"),
                             "category_id": food_category_id,
                             "image_url": canonical.get("image_url") or mapped(item, mapping, "image_url"),
                             "updated_at": datetime.now(timezone.utc).isoformat()
@@ -391,7 +429,6 @@ def collect_one(connector_id: str):
                     if canonical_image:
                         # Every store offer for this canonical product displays the same image.
                         api_patch(client, "store_products", {"product_id": f"eq.{product_id}"}, {"image_url": canonical_image})
-                    verified = confidence >= 0.90
                     stale = mapped(item, mapping, "stale") is True
                     currency = mapped(item, mapping, "currency") or "SAR"
                     availability = "unknown" if stale else (mapped(item, mapping, "availability") or "unknown")
