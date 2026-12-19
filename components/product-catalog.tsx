@@ -102,7 +102,7 @@ export function ProductCatalog() {
   const selectedName = categories.find((category) => category.id === selected)?.name_ar ?? "المنتجات";
 
   return <section className="catalog-section section" id="categories">
-    <div className="section-heading"><div><div className="eyebrow">تصفح المنتجات</div><h2>قائمة المنتجات <em>حسب القسم</em></h2></div><p>كل منتج وأسفله أسعار المتاجر الأربعة وحالة توفر السعر.</p></div>
+    <div className="section-heading"><div><div className="eyebrow">تصفح المنتجات</div><h2>قائمة المنتجات <em>حسب القسم</em></h2></div><p>كل منتج وأسفله عروض المتاجر المتاحة وتاريخ آخر رصد للسعر.</p></div>
     {error && <p className="search-message" role="alert">تعذر تحميل المنتجات: {error}</p>}
     <div className="catalog-layout">
       <aside className="catalog-categories" aria-label="أقسام المنتجات">
@@ -117,6 +117,7 @@ export function ProductCatalog() {
             const sortedListings = [...product.listings].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
             const pricedListings = sortedListings.filter((listing) => listing.price !== null);
             const best = pricedListings[0];
+            const bestIsStale = !!best?.observedAt && Date.now() - new Date(best.observedAt).getTime() > 86400000;
             const displayImage = product.image_url ?? product.listings.find((listing) => listing.image)?.image;
             const storeRows = stores.map((store) => ({
               store,
@@ -130,7 +131,7 @@ export function ProductCatalog() {
               <div className="catalog-product-info">
                 {product.brand && <small className="catalog-brand">{product.brand}</small>}
                 <a className="catalog-product-name" href={"/product/" + product.id}>{product.name_ar}</a>
-                {best ? <div className="catalog-best-price"><b>{best.price!.toFixed(2)} ر.س</b><small>أقل سعر لدى {best.store}</small></div> : <div className="catalog-best-price"><small>لا يوجد سعر مسجل حالياً</small></div>}
+                {best ? <div className="catalog-best-price"><b>{best.price!.toFixed(2)} ر.س</b><small>{bestIsStale ? "أقل سعر مرصود وقد يكون قديماً لدى " : "أقل سعر لدى "}{best.store}</small></div> : <div className="catalog-best-price"><small>لا يوجد سعر مسجل حالياً</small></div>}
                 <div aria-label="أسعار المنتج في المتاجر" style={{ display: "grid", gap: 0, marginTop: 12, borderTop: "1px solid #e5ebe6" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", padding: "9px 0", fontSize: 12, color: "#718078" }}>
                     <b>المتجر</b><b>السعر</b>
@@ -143,7 +144,7 @@ export function ProductCatalog() {
                     return <div key={store.id} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", alignItems: "center", gap: 8, padding: "9px 0", borderTop: "1px solid #edf1ed", fontSize: 12 }}>
                       <span style={{ minWidth: 0 }}>
                         <span style={{ display: "block", fontWeight: 600 }}>{store.name_ar}</span>
-                        {listing?.observedAt && <small style={{ display: "block", color: "#89958d", marginTop: 3 }}>آخر تحديث: {new Date(listing.observedAt).toLocaleDateString("ar-SA")}</small>}
+                        {listing?.observedAt && <small style={{ display: "block", color: "#89958d", marginTop: 3 }}>آخر تحديث: {new Date(listing.observedAt).toLocaleDateString("ar-SA")}{Date.now() - new Date(listing.observedAt).getTime() > 86400000 ? " · قد يكون السعر قديماً" : ""}</small>}
                       </span>
                       <span style={{ display: "flex", alignItems: "center", gap: 7, whiteSpace: "nowrap" }}>
                         <b style={{ color: isBest ? "#176b50" : "#26372e" }}>{priceLabel}</b>
