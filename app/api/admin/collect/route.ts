@@ -8,7 +8,8 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   try {
     const body = await request.json() as { connectorId?: unknown };
-    if (typeof body.connectorId !== "string" || !/^[0-9a-f-]{36}$/i.test(body.connectorId)) {
+    const connectorId = body.connectorId;
+    if (typeof connectorId !== "string" || !/^[0-9a-f-]{36}$/i.test(connectorId)) {
       return NextResponse.json({ error: "معرّف الموصل غير صحيح." }, { status: 400 });
     }
 
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
     }
 
     const { data: connector, error: connectorError } = await supabase
-      .from("store_connectors").select("id,status").eq("id", body.connectorId).single();
+      .from("store_connectors").select("id,status").eq("id", connectorId).single();
     if (connectorError || !connector) {
       return NextResponse.json({ error: "الموصل غير موجود." }, { status: 404 });
     }
@@ -56,7 +57,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "رمز حماية جامع الأسعار غير مضبوط على الخادم." }, { status: 503 });
     }
 
-    const response = await fetch(`${collectorUrl}/collect/${body.connectorId}`, {
+    const response = await fetch(`${collectorUrl}/collect/${connectorId}`, {
       method: "POST",
       headers: { "X-Worker-Token": workerToken },
       cache: "no-store",
@@ -66,7 +67,7 @@ export async function POST(request: Request) {
     if (!response.ok) {
       return NextResponse.json({ error: result.detail || "تعذر إرسال طلب المزامنة إلى جامع الأسعار." }, { status: response.status });
     }
-    return NextResponse.json({ queued: true, connectorId: body.connectorId, message: "تم إرسال طلب المزامنة إلى جامع الأسعار." }, {
+    return NextResponse.json({ queued: true, connectorId, message: "تم إرسال طلب المزامنة إلى جامع الأسعار." }, {
       status: 202,
       headers: { "Cache-Control": "no-store" },
     });
