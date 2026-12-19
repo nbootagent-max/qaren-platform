@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     const supabase = createServerClient(supabaseUrl, publishableKey, {
       cookies: {
         getAll() { return cookieStore.getAll(); },
-        setAll(values) {
+        setAll(values: Array<{ name: string; value: string; options?: Parameters<typeof cookieStore.set>[2] }>) {
           try {
             values.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
           } catch {
