@@ -6,7 +6,7 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-only-placeholder")
 os.environ.setdefault("WORKER_TOKEN", "test-only-placeholder")
 
-from app import connector_is_due, connector_min_interval_minutes, get_path, mapped, safe_feed_url, store_allows_collection
+from app import connector_is_due, connector_min_interval_minutes, get_path, listing_is_verified, mapped, safe_feed_url, store_allows_collection
 from discovery import DiscoveryHTMLParser, _product_offers, validate_public_https_url
 from muwazin import extract_browse_products, normalize_barcode_result
 from product_matcher import find_name_match, name_similarity, size_signature
@@ -49,6 +49,18 @@ class CollectorHelpersTest(unittest.TestCase):
     def test_rejects_localhost_feed(self):
         with self.assertRaises(ValueError):
             safe_feed_url("https://127.0.0.1/feed.json")
+
+    def test_new_unmatched_product_stays_unverified(self):
+        self.assertFalse(listing_is_verified(1.0, None, "draft"))
+
+    def test_high_confidence_match_to_published_product_can_be_verified(self):
+        self.assertTrue(listing_is_verified(0.95, "attribute_similarity", "active"))
+
+    def test_high_confidence_match_to_draft_product_stays_unverified(self):
+        self.assertFalse(listing_is_verified(0.99, "attribute_similarity", "draft"))
+
+    def test_manual_approval_is_preserved(self):
+        self.assertTrue(listing_is_verified(0.0, None, "draft", {"is_verified_match": True}))
 
     def test_draft_store_can_sync_before_public_activation(self):
         self.assertTrue(store_allows_collection("draft"))
