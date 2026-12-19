@@ -14,43 +14,9 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
 
-  redis:
-    image: redis:7.4-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - qaren-redis:/data
-
   collector-api:
     build: ./collector
     restart: unless-stopped
     env_file: .env.collector
-    environment:
-      REDIS_URL: redis://redis:6379/0
-    depends_on:
-      - redis
     ports:
       - "127.0.0.1:8088:8080"
-
-  collector-worker:
-    build: ./collector
-    restart: unless-stopped
-    env_file: .env.collector
-    environment:
-      REDIS_URL: redis://redis:6379/0
-    command: ["celery", "-A", "app.celery", "worker", "--loglevel=INFO"]
-    depends_on:
-      - redis
-
-  collector-beat:
-    build: ./collector
-    restart: unless-stopped
-    env_file: .env.collector
-    environment:
-      REDIS_URL: redis://redis:6379/0
-    command: ["celery", "-A", "app.celery", "beat", "--loglevel=INFO"]
-    depends_on:
-      - redis
-
-volumes:
-  qaren-redis:
